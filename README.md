@@ -7,48 +7,38 @@ It is intended for personal learning, research, and non-commercial use only.
 
 ## Project Overview
 
-CEMIS (Carbon and Environmental Modeling and Information System) is a comprehensive system for calculating greenhouse gas and pollutant emissions from mobile sources (such as road vehicles) and stationary sources (such as buildings, agriculture, aviation). It provides capabilities for emission estimation, data processing, and blockchain integration for carbon credit management or data ownership verification.
+This repository provides a prototype implementation of the **Community Emission Modeling Information System (CEMIS)**, which is is a modular information system designed to support transparent and traceable urban $CO_2$ emission inventory compilation at the city or community scale. The system adopts a microservice-oriented architecture, in which core functions interact through standardized APIs.
 
-The system is designed with a modular architecture separating application layer, service layer, data layer, and utilities. It supports distributed task execution and offers both API services and worker processes for computation-intensive tasks.
+CEMIS integrates **Data as a Service (DaaS)** for managing heterogeneous input datasets (e.g., activity data, emission factors, and spatial–temporal proxies) and **Computing as a Service (CaaS)** for executing sectoral emission models in a scalable cloud environment. Emission inventories are compiled programmatically by linking input data, emission models, and outputs within a unified workflow.
+
+This programmatic design enables emission calculations to be modular, reproducible, and traceable. Both the emission logic and resulting data products are systematically managed, allowing inventory results to be traced back to their underlying data sources and computational steps.
 
 ## Key Features
 
-- **Emission Calculation Services**:
-  - Road hourly emission index (EI), traffic flow, average speed, emission factors calculation
-  - Multi-sector greenhouse gas emission modeling (buildings, industry, agriculture, aviation, heating, etc.)
-- **Mobile Source Analysis**: Average speed segmentation statistics, traffic flow modeling
-- **Data Processing & Access**: HDFS data read/write, dataset management, table structure encapsulation
-- **LLM Integration Service**: PDF content parsing agent service supporting interaction with large models through MCP protocol
-- **Blockchain Support**: Asset transfer logic implementation based on Node.js for potential carbon credit tokenization
-- **Logging & Remote Tools**: Generic logging, remote execution support
+- **Data as a Service (DaaS)**  
+  Centralized management of heterogeneous emission-related datasets, including activity data, emission factors, and spatial–temporal proxy data.  
+  Supports data ingestion, metadata organization, versioning, and structured access for downstream modeling.
 
-## Directory Structure
+- **Computing as a Service (CaaS)**  
+  Cloud-based execution of sectoral emission models through standardized interfaces, enabling scalable and reproducible emission calculations across sectors.
 
-```
-src/
-├── application/                  # Application for cloud environment
-│   ├── main.py                   # Main application entry point
-│   └── cemis.sdk.py              # CEMIS SDK
-├── chaincode/                    # Hyperledger Fabric chaincode for blockchain integration
-└── cloud/                        # Cloud services and backend components
-    ├── config.py                 # Cloud service configuration
-    ├── console/                  # Console application for cloud environment
-    │   ├── src/                  # Console source code
-    │   │   ├── emi/              # Emission calculation modules
-    │   │   └── moves/            # MOVES-related modules
-    ├── run/                      # Core service implementations
-    │   ├── api_server.py         # Web API server launcher
-    │   └── calc_*_emi_worker.py  # Sector-specific emission calculation workers    
-    ├── services/                 # Core service implementations
-    │   ├── calc/                 # Calculation services
-    │   │   ├── emi/              # Emission calculation algorithms
-    │   │   └── moves/            # MOVES-related calculations
-    │   └── data/                 # Data access services
-    ├── utils/                    # Utility modules
-    └── webapi/                   # Web API implementations
+- **Programmatic Emission Inventory Compilation**  
+  Emission inventories are generated through modular code workflows that explicitly link input data, emission models, and outputs, ensuring transparency and traceability.
 
-```
+- **Spatial–Temporal Disaggregation Support**  
+  Integration of fine-scale spatial units (e.g., road segments, buildings, point sources) and temporal proxies to support high-resolution emission mapping.
 
+- **LLM Integration Service**: PDF content parsing agent service supporting interaction with large models through MCP protocol.
+
+- **Blockchain Support**: Asset transfer logic implementation based on Node.js for potential carbon credit tokenization.
+
+- **Logging & Remote Tools**: Generic logging, remote execution support.
+
+## The Beijing demonstration case
+![fig1](doc/fig1.png)
+Fig. 1. Spatial distribution of sectoral CO2 emissions in Beijing for 2021. (a) Power and industrial processing, (b) heating, (c) industrial energy, (d) buildings, (e) transportation, and (f) agriculture. Panels (g) and (h) show enlarged views for buildings and transportation emissions, respectively.
+![fig2](doc/fig2.png)
+Fig. 2. Spatial distribution of gridded CO2 emissions in Beijing for 2021 from (a) CEMIS, (b) ODIAC, and (c) EDGAR, alongside (d) elevation from SRTM 90 m data.
 ## Components Interaction
 
 - User requests → Web services launched by `api_server.py` → Call specific algorithms in `services/calc/emi` → Access data via `services/data` → Results returned or processed asynchronously
@@ -83,7 +73,7 @@ All Python dependencies are listed in [requirements.txt](requirements.txt):
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/Cao882/CEMIS.git
+   git clone https://github.com/Wudi-CAO/CEMIS.git
    cd CEMIS
    ```
 
