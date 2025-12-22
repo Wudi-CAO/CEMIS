@@ -28,6 +28,53 @@ client = get_mq_client()
 rmtlog = RemoteLogger()
 
 
+def _load_json_or_value(value):
+    """Return parsed JSON/file content when value is a path or JSON string."""
+    if not isinstance(value, str):
+        return value
+
+    candidate = value.strip()
+    if not candidate:
+        return value
+
+    if os.path.isfile(candidate):
+        with open(candidate, "r", encoding="utf-8") as fp:
+            return json.load(fp)
+
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        return value
+
+
+def _resolve_optional_float(payload, field_name):
+    resolved = _load_json_or_value(payload)
+    if resolved is None or resolved == "":
+        return None
+
+    if isinstance(resolved, (int, float)):
+        return float(resolved)
+
+    if isinstance(resolved, str):
+        try:
+            return float(resolved)
+        except ValueError as exc:
+            raise ValueError(f"Field '{field_name}' must be numeric") from exc
+
+    raise ValueError(f"Field '{field_name}' must be numeric, got {type(resolved).__name__}")
+
+
+def _resolve_optional_mapping(payload, field_name):
+    resolved = _load_json_or_value(payload)
+    if resolved is None:
+        return None
+
+    if isinstance(resolved, dict):
+        return resolved
+
+    raise ValueError(f"Field '{field_name}' must be a mapping (JSON object or dict)")
+
+
 ############################################################
 # Task processing functions
 
@@ -55,9 +102,18 @@ def run_emi_aviation_handler(topic: str, content: str):
         # Get input and output paths
         input_file = content.get("input_file", "")
         output_file = content.get("output_file", "")
+        emission_factor = _resolve_optional_float(content.get("emission_factor"), "emission_factor")
+        phase_durations = _resolve_optional_mapping(content.get("phase_durations"), "phase_durations")
+        airport_flight_schedule = _resolve_optional_mapping(content.get("airport_flight_schedule"), "airport_flight_schedule")
 
         # Execute aviation department calculation
-        run_aviation_ghg_calc(input_file, output_file)
+        run_aviation_ghg_calc(
+            input_file,
+            output_file,
+            emission_factor=emission_factor,
+            phase_durations=phase_durations,
+            airport_flight_schedule=airport_flight_schedule,
+        )
         rmtlog.print(job_id, f"Aviation department emission calculation processing completed")
 
         remote.put(

@@ -10,43 +10,52 @@ import geopandas as gpd
 import os
 
 
-def run_agriculture_ghg_calc(beijing_admin_file, input_landuse_file, output_file):
+DEFAULT_EMISSION_AGRICULTURE = 14.626  # 10,000 tCO2, 2021 Beijing
+
+
+def run_agriculture_ghg_calc(
+    emission_agriculture,
+    city_admin_file,
+    input_landuse_file,
+    output_file,
+):
     """
     Execute agricultural sector GHG calculation
     
     Args:
-        beijing_admin_file (str): Beijing administrative division data file path
+        emission_agriculture (float): Total agricultural emissions (10,000 tCO2)
+        city_admin_file (str): Administrative division data file path
         input_landuse_file (str): Land use data file path
         output_file (str): Output file path
     """
     
-    # Total carbon emissions (10,000 tCO2) - Beijing, 2021
-    total_emission = 14.626  
+    if emission_agriculture is None:
+        emission_agriculture = DEFAULT_EMISSION_AGRICULTURE
+    if not city_admin_file:
+        raise ValueError("Administrative division file path is required")
+
     # Final result coordinate system (WGS 84)
     OUTPUT_CRS = "EPSG:4326"
     
     try:
-        # Step 1: Read Beijing administrative division data
-        print("Reading Beijing administrative division data...")
-        beijing_admin = gpd.read_file(beijing_admin_file)
+        # Step 1: Read administrative division data
+        print("Reading administrative division data...")
+        city_admin = gpd.read_file(city_admin_file)
         
-        # Step 2: Extract Beijing boundary range and convert to UTM projection
-        print("Extracting Beijing boundary range...")
-        beijing_mask = beijing_admin["Province"] == "Beijing"
-        beijing_gdf = beijing_admin[beijing_mask].copy()
-        
-        # Verify if Beijing boundary is found
-        if len(beijing_gdf) == 0:
-            raise ValueError("Beijing administrative region not found")
+        # Step 2: Prepare target city boundary and convert to WGS84 if necessary
+        print("Preparing target city boundary...")
+        if len(city_admin) == 0:
+            raise ValueError("Target administrative region not found")
+        city_gdf = city_admin.copy()
         
         # Convert to projection
-        if beijing_gdf.crs is None:
-            beijing_gdf = beijing_gdf.set_crs("EPSG:4326")
-        elif beijing_gdf.crs != "EPSG:4326":
-            print(f"Converting administrative boundary CRS: {beijing_gdf.crs} → EPSG:4326")
-            beijing_gdf = beijing_gdf.to_crs("EPSG:4326")
+        if city_gdf.crs is None:
+            city_gdf = city_gdf.set_crs("EPSG:4326")
+        elif city_gdf.crs != "EPSG:4326":
+            print(f"Converting administrative boundary CRS: {city_gdf.crs} → EPSG:4326")
+            city_gdf = city_gdf.to_crs("EPSG:4326")
                 
-        beijing_geom = beijing_gdf.geometry.union_all()
+        city_geom = city_gdf.geometry.union_all()
         
         # Step 3: Read land use data and convert to same UTM projection
         print("Reading land use data...")
@@ -58,16 +67,16 @@ def run_agriculture_ghg_calc(beijing_admin_file, input_landuse_file, output_file
             print(f"Converting land data CRS: {landuse_gdf.crs} → EPSG:4326")
             landuse_gdf = landuse_gdf.to_crs("EPSG:4326")
         
-        # Step 4: Extract agricultural land features within Beijing (gridcode=3)
-        print("Extracting agricultural land features within Beijing...")
-        # Spatial filtering: Select features within Beijing administrative boundaries
-        within_mask = landuse_gdf.geometry.within(beijing_geom)
+        # Step 4: Extract agricultural land features within the target city (gridcode=3)
+        print("Extracting agricultural land features within target city...")
+        # Spatial filtering: Select features within the target administrative boundaries
+        within_mask = landuse_gdf.geometry.within(city_geom)
         agri_mask = (landuse_gdf["gridcode"] == 3) & within_mask
         agri_gdf = landuse_gdf[agri_mask].copy()
         
         # Verify if agricultural land is found
         if len(agri_gdf) == 0:
-            raise ValueError("No agricultural land features found within Beijing administrative region (gridcode=3)")
+            raise ValueError("No agricultural land features found within the target administrative region (gridcode=3)")
         
         # Calculate total area
         total_area = agri_gdf['area'].sum()
@@ -78,10 +87,10 @@ def run_agriculture_ghg_calc(beijing_admin_file, input_landuse_file, output_file
         # Step 6: Allocate carbon emissions
         print("Allocating carbon emissions...")
         # Convert 10,000 tCO2 to tCO2 
-        total_emission_t = total_emission * 10000
+        emission_agriculture_t = emission_agriculture * 10000
         
         # Calculate emissions for each polygon (kg)
-        agri_gdf['tCO2'] = agri_gdf['area_ratio'] * total_emission_t
+        agri_gdf['tCO2'] = agri_gdf['area_ratio'] * emission_agriculture_t
 
         
         # Step 7: Convert coordinate system to WGS 84 (EPSG:4326)
@@ -98,10 +107,10 @@ def run_agriculture_ghg_calc(beijing_admin_file, input_landuse_file, output_file
         print("\n" + "="*40)
         print("Allocation Results Summary")
         print("="*40)
-        print(f"Number of agricultural land features within Beijing: {len(final_gdf)}")
-        print(f"Total agricultural land area in Beijing: {total_area:,.3f} square meters")
-        print(f"Total allocated emissions: {total_emission_t:,.3f} tCO2")
-        print(f"Average emission density: {total_emission_t * 1000 / total_area:,.3f} kg/m²")
+        print(f"Number of agricultural land features within target city: {len(final_gdf)}")
+        print(f"Total agricultural land area within target city: {total_area:,.3f} square meters")
+        print(f"Total allocated emissions: {emission_agriculture_t:,.3f} tCO2")
+        print(f"Average emission density: {emission_agriculture_t * 1000 / total_area:,.3f} kg/m²")
         print(f"Minimum emission: {agri_gdf['tCO2'].min():.3f} t")
         print(f"Maximum emission: {agri_gdf['tCO2'].max():.3f} t")
         print(f"Results successfully saved to: {os.path.abspath(output_file)}")

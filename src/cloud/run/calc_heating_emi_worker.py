@@ -28,6 +28,42 @@ client = get_mq_client()
 rmtlog = RemoteLogger()
 
 
+def _load_json_or_value(value):
+    """Parse JSON or file content when values arrive as strings."""
+    if not isinstance(value, str):
+        return value
+
+    candidate = value.strip()
+    if not candidate:
+        return value
+
+    if os.path.isfile(candidate):
+        with open(candidate, "r", encoding="utf-8") as fp:
+            return json.load(fp)
+
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        return value
+
+
+def _resolve_optional_float(payload, field_name):
+    resolved = _load_json_or_value(payload)
+    if resolved is None or resolved == "":
+        return None
+
+    if isinstance(resolved, (int, float)):
+        return float(resolved)
+
+    if isinstance(resolved, str):
+        try:
+            return float(resolved)
+        except ValueError as exc:
+            raise ValueError(f"Field '{field_name}' must be numeric") from exc
+
+    raise ValueError(f"Field '{field_name}' must be numeric, got {type(resolved).__name__}")
+
+
 ############################################################
 # Task processing functions
 
@@ -55,9 +91,19 @@ def run_emi_heating_handler(topic: str, content: str):
         # Get input and output paths
         input_file = content.get("input_file", "")
         output_file = content.get("output_file", "")
+        emission_heating = _resolve_optional_float(content.get("emission_heating"), "emission_heating")
+        if emission_heating is None:
+            emission_heating = _resolve_optional_float(
+                content.get("total_heating_emission"),
+                "total_heating_emission",
+            )
 
         # Execute heating department calculation
-        run_heating_ghg_calc(input_file, output_file)
+        run_heating_ghg_calc(
+            input_file,
+            output_file,
+            emission_heating=emission_heating,
+        )
         rmtlog.print(job_id, f"Heating department emission calculation processing completed")
 
         remote.put(

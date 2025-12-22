@@ -54,11 +54,11 @@ def run_emi_industry_handler(topic: str, content: str):
 
         # Get input and output paths
         companies_file = content.get("companies_file", "")
-        land_file = content.get("land_file", "")
+        landuse_file = content.get("landuse_file") or content.get("land_file", "")
         output_file = content.get("output_file", "")
 
         # Execute industry department calculation
-        run_industry_ghg_calc(companies_file, land_file, output_file)
+        run_industry_ghg_calc(companies_file, landuse_file, output_file)
         rmtlog.print(job_id, f"Industry department emission calculation processing completed")
 
         remote.put(

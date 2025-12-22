@@ -28,6 +28,42 @@ client = get_mq_client()
 rmtlog = RemoteLogger()
 
 
+def _load_json_or_value(value):
+    """Parse JSON strings or files when configuration values arrive as text."""
+    if not isinstance(value, str):
+        return value
+
+    candidate = value.strip()
+    if not candidate:
+        return value
+
+    if os.path.isfile(candidate):
+        with open(candidate, "r", encoding="utf-8") as fp:
+            return json.load(fp)
+
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        return value
+
+
+def _resolve_optional_float(payload, field_name):
+    resolved = _load_json_or_value(payload)
+    if resolved is None or resolved == "":
+        return None
+
+    if isinstance(resolved, (int, float)):
+        return float(resolved)
+
+    if isinstance(resolved, str):
+        try:
+            return float(resolved)
+        except ValueError as exc:
+            raise ValueError(f"Field '{field_name}' must be numeric") from exc
+
+    raise ValueError(f"Field '{field_name}' must be numeric, got {type(resolved).__name__}")
+
+
 ############################################################
 # Task processing functions
 
@@ -53,12 +89,18 @@ def run_emi_agriculture_handler(topic: str, content: str):
         remote.put(apipath="/computing/task", data={"id": job_id, "Execution Status": "In Progress"})
 
         # Get input and output paths
-        beijing_admin_file = content.get("beijing_admin_file", "")
-        input_landuse_file = content.get("input_landuse_file", "")
-        output_file = content.get("output_file", "")
+        emission_payload = content.get("emission_agriculture")
+        if emission_payload is None:
+            emission_payload = content.get("total_annual_agriculture")
 
+        emission_agriculture = _resolve_optional_float(emission_payload, "emission_agriculture")
+        city_admin_file = content.get("city_admin_file") or content.get("beijing_admin_file", "")
+        if not city_admin_file:
+            raise ValueError("Field 'city_admin_file' is required")
+        input_landuse_file = content.get("input_landuse_file", "")
+        output_file = content.get("output_file", "")        
         # Execute agriculture department calculation
-        run_agriculture_ghg_calc(beijing_admin_file, input_landuse_file, output_file)
+        run_agriculture_ghg_calc(emission_agriculture, city_admin_file, input_landuse_file, output_file)
         rmtlog.print(job_id, f"Agriculture department emission calculation processing completed")
 
         remote.put(

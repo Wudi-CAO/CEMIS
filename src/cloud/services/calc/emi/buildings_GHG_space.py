@@ -11,6 +11,12 @@ import time
 import pandas as pd
 import numpy as np
 
+
+# 2021 Default emissions (10,000 tCO2)
+DEFAULT_EMISSION_RESIDENTIAL = 449.311 # Residential-related total emissions
+DEFAULT_EMISSION_COMMERCIAL = 133.902 # Commercial-related total emissions
+DEFAULT_EMISSION_PUBLIC = 611.579 # Public-related total emissions
+
 def normalize_column(series):
     """Normalize column data (min-max normalization)"""
     if series.max() == series.min():
@@ -29,13 +35,22 @@ def apply_large_building_adjustment(row, area_col, base_col='floor_area'):
         return 1000  # Use 1000 m² as allocation area
     return row[area_col]
 
-def run_buildings_ghg_calc(input_path, output_path):
+def run_buildings_ghg_calc(
+    input_path,
+    output_path,
+    emission_residential=None,
+    emission_commercial=None,
+    emission_public=None,
+):
     """
     Allocate carbon emissions to buildings
     
     Args:
         input_path (str): Input file path
         output_path (str): Output file path
+        emission_residential (float, optional): Residential total emissions (10,000 tCO2)
+        emission_commercial (float, optional): Commercial total emissions (10,000 tCO2)
+        emission_public (float, optional): Public total emissions (10,000 tCO2)
     """
     print("="*50)
     print("Building Carbon Emission Allocation System (Area + Nighttime Lights + Population Factors)")
@@ -64,9 +79,15 @@ def run_buildings_ghg_calc(input_path, output_path):
     buildings['all_area'] = buildings['all_area'].fillna(0)
     
     # 2. Initialize total emissions (unit: 10,000 tCO2)
-    EMISSION_RESIDENTIAL = 449.311  # 2021 Residential-related total emissions
-    EMISSION_COMMERCIAL = 133.902   # Commercial-related total emissions
-    EMISSION_PUBLIC = 611.579       # Public-related total emissions
+    emission_residential = (
+        DEFAULT_EMISSION_RESIDENTIAL if emission_residential is None else emission_residential
+    )
+    emission_commercial = (
+        DEFAULT_EMISSION_COMMERCIAL if emission_commercial is None else emission_commercial
+    )
+    emission_public = (
+        DEFAULT_EMISSION_PUBLIC if emission_public is None else emission_public
+    )
     
     # Conversion factor: 10,000 tCO2 -> tCO2
     conversion_factor = 1e4
@@ -146,13 +167,13 @@ def run_buildings_ghg_calc(input_path, output_path):
         buildings.loc[related_mask, 'tCO2'] += cat_buildings['cat_emission']
     
     # Allocate residential-related emissions
-    assign_emission_by_category(res_related, 'all_area', EMISSION_RESIDENTIAL)
+    assign_emission_by_category(res_related, 'all_area', emission_residential)
     
     # Allocate commercial-related emissions
-    assign_emission_by_category(com_related, 'floor_area', EMISSION_COMMERCIAL)
+    assign_emission_by_category(com_related, 'floor_area', emission_commercial)
     
     # Allocate public-related emissions
-    assign_emission_by_category(pub_related, 'floor_area', EMISSION_PUBLIC)
+    assign_emission_by_category(pub_related, 'floor_area', emission_public)
     
     # Set other building emissions to 0
     buildings.loc[other_related, 'tCO2'] = 0
@@ -165,7 +186,7 @@ def run_buildings_ghg_calc(input_path, output_path):
   
     # Calculate total allocated amount
     total_assigned = buildings['tCO2'].sum() / conversion_factor
-    total_orig = EMISSION_RESIDENTIAL + EMISSION_COMMERCIAL + EMISSION_PUBLIC
+    total_orig = emission_residential + emission_commercial + emission_public
     
     print(f"Total allocated: {total_assigned:.3f} 10,000 tons CO2 (Original total: {total_orig} 10,000 tons CO2)")
     

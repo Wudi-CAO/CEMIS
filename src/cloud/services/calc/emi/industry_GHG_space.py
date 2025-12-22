@@ -286,19 +286,19 @@ def allocate_emissions(companies, land_gdf):
     
     return companies
 
-def run_industry_ghg_calc(companies_file, land_file, output_file):
+def run_industry_ghg_calc(companies_file, landuse_file, output_file):
     """
     Execute industrial sector GHG calculation
     
     Args:
         companies_file (str): Enterprise registration information file path
-        land_file (str): Industrial plot file path
+        landuse_file (str): Land-use parcel file with pre-allocated tCO2 (derived from nighttime lights, area, etc.)
         output_file (str): Output file path
     """
     try:
         # 1. Read industrial plot data
         print("Step 1: Reading industrial plot data...")
-        land_gdf = gpd.read_file(land_file)
+        land_gdf = gpd.read_file(landuse_file)
         
         # Convert coordinate system
         if land_gdf.crs != "EPSG:32650":

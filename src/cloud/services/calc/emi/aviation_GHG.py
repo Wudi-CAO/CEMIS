@@ -10,19 +10,16 @@ import pandas as pd
 import numpy as np
 import os
 
-# Emission factors
-EI_CO2 = 3.15  # kg/kg
 
-# Flight phase duration (seconds)
-times = {
+# Default parameter values, used only when callers do not supply overrides.
+DEFAULT_EI_CO2 = 3.15  # kg/kg
+DEFAULT_PHASE_DURATIONS = {
     'T/O': 42,     # Takeoff
     'C/O': 132,    # Climb
     'App': 240,    # Approach
     'Idle': 1560   # Taxiing
 }
-
-# Number of takeoffs and landings by month in 2021
-airport_flights = {
+DEFAULT_AIRPORT_FLIGHTS = {
     "2021_Capital": {
         'Jan': 19675,
         'Feb': 17240,
@@ -54,7 +51,7 @@ airport_flights = {
 }
 
 # Function to calculate emissions for each phase
-def calculate_emission(row, stage, total_flights):
+def calculate_emission(row, stage, total_flights, emission_factor, phase_durations):
     """
     Calculate carbon emissions for a specific aircraft type in a given phase
     stage: 'T/O', 'C/O', 'App' or 'Idle'
@@ -71,20 +68,38 @@ def calculate_emission(row, stage, total_flights):
     fuel_flow = row.get(fuel_col, 0)
     
     # Calculate emissions
-    emission_kg = EI_CO2 * fuel_flow * engine_count * times[stage] * ac_flights
+    emission_kg = emission_factor * fuel_flow * engine_count * phase_durations[stage] * ac_flights
     
     return emission_kg
 
 
-def run_aviation_ghg_calc(input_file, output_file):
+def run_aviation_ghg_calc(
+    input_file,
+    output_file,
+    emission_factor=None,
+    phase_durations=None,
+    airport_flight_schedule=None,
+):
     """
     Execute aviation sector GHG calculation
     
     Args:
         input_file (str): Input CSV file path
         output_file (str): Output CSV file path
+        emission_factor (float, optional): EI_CO2 value in kg/kg
+        phase_durations (dict, optional): Mapping of phase name to duration (seconds)
+        airport_flight_schedule (dict, optional): Monthly flight counts per airport
     """
     
+    # Determine effective parameters (fall back to defaults when not provided)
+    emission_factor = emission_factor if emission_factor is not None else DEFAULT_EI_CO2
+    phase_durations = phase_durations if phase_durations is not None else DEFAULT_PHASE_DURATIONS
+    airport_flight_schedule = (
+        airport_flight_schedule
+        if airport_flight_schedule is not None
+        else DEFAULT_AIRPORT_FLIGHTS
+    )
+
     # Read aircraft and fuel flow data
     try:
         # Read CSV file using Pandas
@@ -106,7 +121,7 @@ def run_aviation_ghg_calc(input_file, output_file):
     all_results = []
 
     # Iterate through both airports
-    for airport_name, monthly_data in airport_flights.items():
+    for airport_name, monthly_data in airport_flight_schedule.items():
         print(f"\nStarting carbon emission calculation for {airport_name}...")
         
         # Create empty results list for this airport
@@ -123,10 +138,10 @@ def run_aviation_ghg_calc(input_file, output_file):
             # Iterate through all aircraft types to calculate emissions
             for _, row in df_aircraft.iterrows():
                 try:
-                    emission_to += calculate_emission(row, 'T/O', total_flights)
-                    emission_co += calculate_emission(row, 'C/O', total_flights)
-                    emission_app += calculate_emission(row, 'App', total_flights)
-                    emission_idle += calculate_emission(row, 'Idle', total_flights)
+                    emission_to += calculate_emission(row, 'T/O', total_flights, emission_factor, phase_durations)
+                    emission_co += calculate_emission(row, 'C/O', total_flights, emission_factor, phase_durations)
+                    emission_app += calculate_emission(row, 'App', total_flights, emission_factor, phase_durations)
+                    emission_idle += calculate_emission(row, 'Idle', total_flights, emission_factor, phase_durations)
                 except Exception as e:
                     print(f"Error processing aircraft type {row['aircraft']}: {str(e)}")
                     continue
