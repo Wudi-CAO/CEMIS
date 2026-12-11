@@ -1,0 +1,15 @@
+vehicle_type,road,flow_veh_per_hour
+11,road1,8200
+11,road2,5100
+21,road1,3600
+21,road2,2400
+32,road1,1200
+32,road2,760
+41,road1,880
+41,road2,540
+42,road1,450
+42,road2,300
+52,road1,620
+52,road2,390
+62,road1,240
+62,road2,150

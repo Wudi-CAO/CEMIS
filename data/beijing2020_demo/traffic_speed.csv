@@ -1,0 +1,15 @@
+vehicle_type,road,speed_kmh
+11,road1,42.5
+11,road2,55.3
+21,road1,38.6
+21,road2,50.2
+32,road1,33.1
+32,road2,45.8
+41,road1,36.4
+41,road2,48.9
+42,road1,31.7
+42,road2,43.5
+52,road1,30.2
+52,road2,41.6
+62,road1,28.9
+62,road2,39.4

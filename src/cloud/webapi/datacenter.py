@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
 
 import logging
+import os
+import json
+
+import pandas as pd
 from flask import Blueprint, jsonify, request
-from services.data.dataset import dataset_manager
+import requests
+
 from services.data.datafile import data_file_manager
 from services.data.datatable import data_table_manager
-import os
-import requests
-import json
+from services.data.local_catalog import dataset_catalog
+from services.store import DatasetRepository
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -24,6 +28,37 @@ datacenter_bp = Blueprint('datacenter', __name__)
 
 # PDF MCP service address configuration
 PDF_MCP_SERVICE_URL = os.environ.get('PDF_MCP_SERVICE_URL', 'http://localhost:8081')
+
+_seeded = False
+
+
+def dataset_store():
+    """Dataset metadata store, the single source of truth for DaaS.
+
+    Metadata used to be written both to a JSON file catalog and to a MySQL table,
+    which could disagree and made an API process answer from its own file copy.
+    The store now holds every registration; the shipped file catalog is only used
+    to seed an empty database once per process.
+    """
+    global _seeded
+    store = DatasetRepository()
+    if not _seeded:
+        _seeded = True
+        try:
+            if store.count() == 0:
+                store.seed_from_catalog(dataset_catalog.list_datasets())
+        except Exception as e:  # pragma: no cover - store specific
+            logger.warning("Could not seed the dataset store: %s", e)
+    return store
+
+
+def resolve_data_path(path_or_table):
+    """Absolute path of a dataset file, relative to the repository when needed."""
+    return dataset_catalog.resolve_path(path_or_table)
+
+
+#: static routes under /datasets, which a dataset name would otherwise shadow
+_RESERVED_DATASET_NAMES = ('stats', 'seed')
 
 
 def call_pdf_mcp_service(tool_name, params):
@@ -301,44 +336,105 @@ def export_pdf_table_to_db():
         return jsonify({"error": f"Unexpected error: {str(e)}"}), 500
 
 
+# -----------------------------------------------------------------------------
+# Dataset reading helpers
+
+
+def _dataframe_records(df, limit=None):
+    """Convert a DataFrame to JSON-serializable records."""
+    if limit is not None:
+        df = df.head(limit)
+    return df.astype(object).where(pd.notnull(df), None).to_dict('records')
+
+
+def _read_dataset_payload(info, limit=None):
+    """
+    Read dataset contents into a JSON-serializable payload based on the
+    dataset metadata (data_type, format and path).
+    """
+    data_type = info.get('data_type', 'file')
+
+    if data_type == 'database':
+        df = data_table_manager.table_to_dataframe(info['path_or_table'])
+        return _dataframe_records(df, limit)
+
+    path = resolve_data_path(info['path_or_table'])
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"Data file not found: {path}")
+
+    metadata = info.get('metadata') or {}
+    fmt = metadata.get('format') or os.path.splitext(path)[1].lstrip('.').lower()
+
+    if fmt == 'csv':
+        return _dataframe_records(pd.read_csv(path), limit)
+    if fmt == 'xlsx':
+        return _dataframe_records(pd.read_excel(path), limit)
+    if fmt in ('gpkg', 'shp'):
+        import geopandas as gpd
+        gdf = gpd.read_file(path)
+        gdf = gdf.drop(columns=[c for c in gdf.columns
+                                if str(gdf[c].dtype) == 'geometry'])
+        return _dataframe_records(gdf, limit)
+    if fmt == 'json':
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    if fmt == 'tif':
+        import rasterio
+        with rasterio.open(path) as src:
+            return {
+                'width': src.width,
+                'height': src.height,
+                'crs': str(src.crs),
+                'transform': list(src.transform),
+                'dtype': src.dtypes[0],
+                'nodata': src.nodata,
+                'count': src.count,
+            }
+    if fmt == 'nc':
+        data = data_file_manager.read_data(path, 'nc')
+        if hasattr(data, 'to_dict'):
+            return data.to_dict()
+        return str(data)
+
+    # Unknown format: fall back to the generic file reader
+    data = data_file_manager.read_data(path)
+    if hasattr(data, 'to_dict'):
+        return _dataframe_records(data, limit)
+    return str(data)
+
+
+def _dataset_response(dataset_name, city=None, year=None, limit=None):
+    """Load a dataset by name and return a standard JSON response."""
+    info = dataset_store().get(dataset_name)
+    if not info:
+        logger.warning(f"Dataset {dataset_name} not found")
+        return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
+
+    try:
+        data = _read_dataset_payload(info, limit=limit)
+    except Exception as e:
+        logger.exception(f"Error reading dataset {dataset_name}")
+        return jsonify({"error": str(e)}), 500
+
+    payload = {"status": "success", "dataset": dataset_name, "data": data}
+    if city is not None:
+        payload["city"] = city
+    if year is not None:
+        payload["year"] = year
+    return jsonify(payload)
+
+
+# -----------------------------------------------------------------------------
+# Vehicle / traffic data endpoints (kept for backward compatibility)
+
+
 @datacenter_bp.route('/vehicles/population', methods=['GET'])
 def get_vehicle_population():
     """Get vehicle population data"""
     city = request.args.get('city', 'beijing')
     year = request.args.get('year', 2020, type=int)
-    
-    try:
-        logger.info(f"Vehicle population data request for city: {city}, year: {year}")
-        
-        # Get information from dataset
-        dataset_name = f"vehicles_population_{city}_{year}"
-        dataset_info = dataset_manager.get_dataset(dataset_name)
-        
-        if not dataset_info:
-            logger.warning(f"Dataset {dataset_name} not found")
-            return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
-            
-        # Read data according to data type
-        if dataset_info['data_type'] == 'file':
-            file_path = dataset_info['path_or_table']
-            data = data_file_manager.read_data(file_path)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        elif dataset_info['data_type'] == 'database':
-            table_name = dataset_info['path_or_table']
-            data = data_table_manager.table_to_dataframe(table_name)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        else:
-            # Try to extract from metadata if available
-            metadata = dataset_info.get('metadata', {})
-            data = metadata.get('data', {})
-            
-        logger.info(f"Successfully retrieved vehicle population data for city: {city}, year: {year}")
-        return jsonify(data)
-    except Exception as e:
-        logger.exception(f"Error retrieving vehicle population data for city: {city}, year: {year}")
-        return jsonify({"error": str(e)}), 500
+    logger.info(f"Vehicle population data request for city: {city}, year: {year}")
+    return _dataset_response(f"vehicles_population_{city}_{year}", city, year)
 
 
 @datacenter_bp.route('/vehicles/age_distribution', methods=['GET'])
@@ -346,39 +442,8 @@ def get_vehicle_age_distribution():
     """Get vehicle age distribution data"""
     city = request.args.get('city', 'beijing')
     year = request.args.get('year', 2020, type=int)
-    
-    try:
-        logger.info(f"Vehicle age distribution data request for city: {city}, year: {year}")
-        
-        # Get information from dataset
-        dataset_name = f"vehicles_age_distribution_{city}_{year}"
-        dataset_info = dataset_manager.get_dataset(dataset_name)
-        
-        if not dataset_info:
-            logger.warning(f"Dataset {dataset_name} not found")
-            return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
-            
-        # Read data according to data type
-        if dataset_info['data_type'] == 'file':
-            file_path = dataset_info['path_or_table']
-            data = data_file_manager.read_data(file_path)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        elif dataset_info['data_type'] == 'database':
-            table_name = dataset_info['path_or_table']
-            data = data_table_manager.table_to_dataframe(table_name)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        else:
-            # Try to extract from metadata if available
-            metadata = dataset_info.get('metadata', {})
-            data = metadata.get('data', {})
-            
-        logger.info(f"Successfully retrieved vehicle age distribution data for city: {city}, year: {year}")
-        return jsonify(data)
-    except Exception as e:
-        logger.exception(f"Error retrieving vehicle age distribution data for city: {city}, year: {year}")
-        return jsonify({"error": str(e)}), 500
+    logger.info(f"Vehicle age distribution data request for city: {city}, year: {year}")
+    return _dataset_response(f"vehicles_age_distribution_{city}_{year}", city, year)
 
 
 @datacenter_bp.route('/vehicles/vmt', methods=['GET'])
@@ -386,39 +451,8 @@ def get_vehicle_vmt():
     """Get vehicle mileage data"""
     city = request.args.get('city', 'beijing')
     year = request.args.get('year', 2020, type=int)
-    
-    try:
-        logger.info(f"Vehicle VMT data request for city: {city}, year: {year}")
-        
-        # Get information from dataset
-        dataset_name = f"vehicles_vmt_{city}_{year}"
-        dataset_info = dataset_manager.get_dataset(dataset_name)
-        
-        if not dataset_info:
-            logger.warning(f"Dataset {dataset_name} not found")
-            return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
-            
-        # Read data according to data type
-        if dataset_info['data_type'] == 'file':
-            file_path = dataset_info['path_or_table']
-            data = data_file_manager.read_data(file_path)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        elif dataset_info['data_type'] == 'database':
-            table_name = dataset_info['path_or_table']
-            data = data_table_manager.table_to_dataframe(table_name)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        else:
-            # Try to extract from metadata if available
-            metadata = dataset_info.get('metadata', {})
-            data = metadata.get('data', {})
-            
-        logger.info(f"Successfully retrieved vehicle VMT data for city: {city}, year: {year}")
-        return jsonify(data)
-    except Exception as e:
-        logger.exception(f"Error retrieving vehicle VMT data for city: {city}, year: {year}")
-        return jsonify({"error": str(e)}), 500
+    logger.info(f"Vehicle VMT data request for city: {city}, year: {year}")
+    return _dataset_response(f"vehicles_vmt_{city}_{year}", city, year)
 
 
 @datacenter_bp.route('/vehicles/fuel_types', methods=['GET'])
@@ -426,39 +460,8 @@ def get_vehicle_fuel_types():
     """Get vehicle fuel type data"""
     city = request.args.get('city', 'beijing')
     year = request.args.get('year', 2020, type=int)
-    
-    try:
-        logger.info(f"Vehicle fuel types data request for city: {city}, year: {year}")
-        
-        # Get information from dataset
-        dataset_name = f"vehicles_fuel_types_{city}_{year}"
-        dataset_info = dataset_manager.get_dataset(dataset_name)
-        
-        if not dataset_info:
-            logger.warning(f"Dataset {dataset_name} not found")
-            return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
-            
-        # Read data according to data type
-        if dataset_info['data_type'] == 'file':
-            file_path = dataset_info['path_or_table']
-            data = data_file_manager.read_data(file_path)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        elif dataset_info['data_type'] == 'database':
-            table_name = dataset_info['path_or_table']
-            data = data_table_manager.table_to_dataframe(table_name)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        else:
-            # Try to extract from metadata if available
-            metadata = dataset_info.get('metadata', {})
-            data = metadata.get('data', {})
-            
-        logger.info(f"Successfully retrieved vehicle fuel types data for city: {city}, year: {year}")
-        return jsonify(data)
-    except Exception as e:
-        logger.exception(f"Error retrieving vehicle fuel types data for city: {city}, year: {year}")
-        return jsonify({"error": str(e)}), 500
+    logger.info(f"Vehicle fuel types data request for city: {city}, year: {year}")
+    return _dataset_response(f"vehicles_fuel_types_{city}_{year}", city, year)
 
 
 @datacenter_bp.route('/traffic/speed', methods=['GET'])
@@ -466,39 +469,8 @@ def get_traffic_speed():
     """Get traffic speed data"""
     city = request.args.get('city', 'beijing')
     year = request.args.get('year', 2020, type=int)
-    
-    try:
-        logger.info(f"Traffic speed data request for city: {city}, year: {year}")
-        
-        # Get information from dataset
-        dataset_name = f"traffic_speed_{city}_{year}"
-        dataset_info = dataset_manager.get_dataset(dataset_name)
-        
-        if not dataset_info:
-            logger.warning(f"Dataset {dataset_name} not found")
-            return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
-            
-        # Read data according to data type
-        if dataset_info['data_type'] == 'file':
-            file_path = dataset_info['path_or_table']
-            data = data_file_manager.read_data(file_path)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        elif dataset_info['data_type'] == 'database':
-            table_name = dataset_info['path_or_table']
-            data = data_table_manager.table_to_dataframe(table_name)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        else:
-            # Try to extract from metadata if available
-            metadata = dataset_info.get('metadata', {})
-            data = metadata.get('data', {})
-            
-        logger.info(f"Successfully retrieved traffic speed data for city: {city}, year: {year}")
-        return jsonify(data)
-    except Exception as e:
-        logger.exception(f"Error retrieving traffic speed data for city: {city}, year: {year}")
-        return jsonify({"error": str(e)}), 500
+    logger.info(f"Traffic speed data request for city: {city}, year: {year}")
+    return _dataset_response(f"traffic_speed_{city}_{year}", city, year)
 
 
 @datacenter_bp.route('/traffic/flow', methods=['GET'])
@@ -506,36 +478,209 @@ def get_traffic_flow():
     """Get traffic flow data"""
     city = request.args.get('city', 'beijing')
     year = request.args.get('year', 2020, type=int)
-    
+    logger.info(f"Traffic flow data request for city: {city}, year: {year}")
+    return _dataset_response(f"traffic_flow_{city}_{year}", city, year)
+
+
+@datacenter_bp.route('/met', methods=['GET'])
+def get_met():
+    """Get meteorological data for a city and year"""
+    city = request.args.get('city', 'beijing')
+    year = request.args.get('year', 2020, type=int)
+    dataset_name = f"met_{city}_{year}"
+    logger.info(f"Meteorological data request for city: {city}, year: {year}")
+
+    info = dataset_store().get(dataset_name)
+    if not info:
+        return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
+
     try:
-        logger.info(f"Traffic flow data request for city: {city}, year: {year}")
-        
-        # Get information from dataset
-        dataset_name = f"traffic_flow_{city}_{year}"
-        dataset_info = dataset_manager.get_dataset(dataset_name)
-        
-        if not dataset_info:
-            logger.warning(f"Dataset {dataset_name} not found")
-            return jsonify({"error": f"Dataset {dataset_name} not found"}), 404
-            
-        # Read data according to data type
-        if dataset_info['data_type'] == 'file':
-            file_path = dataset_info['path_or_table']
-            data = data_file_manager.read_data(file_path)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        elif dataset_info['data_type'] == 'database':
-            table_name = dataset_info['path_or_table']
-            data = data_table_manager.table_to_dataframe(table_name)
-            if hasattr(data, 'to_dict'):
-                data = data.to_dict()
-        else:
-            # Try to extract from metadata if available
-            metadata = dataset_info.get('metadata', {})
-            data = metadata.get('data', {})
-            
-        logger.info(f"Successfully retrieved traffic flow data for city: {city}, year: {year}")
-        return jsonify(data)
+        records = _read_dataset_payload(info)
     except Exception as e:
-        logger.exception(f"Error retrieving traffic flow data for city: {city}, year: {year}")
+        logger.exception(f"Error reading meteorological data for {city} {year}")
         return jsonify({"error": str(e)}), 500
+
+    columns = ('temperature', 'humidity', 'pressure', 'wind_speed')
+    met = {col: [r.get(col) for r in records if r.get(col) is not None]
+           for col in columns}
+    return jsonify({
+        "status": "success",
+        "city": city,
+        "year": year,
+        "months": [r.get('month') for r in records],
+        "met": met,
+    })
+
+
+# -----------------------------------------------------------------------------
+# Generic dataset management endpoints (DaaS)
+
+
+@datacenter_bp.route('/datasets', methods=['GET'])
+def list_datasets():
+    """List registered datasets, filtered and paginated.
+
+    ``total`` is the number of matches before pagination, so a client can walk the
+    catalog without guessing when it has seen everything.
+    """
+    sector = request.args.get('sector')
+    fmt = request.args.get('format')
+    query = request.args.get('q')
+    limit = request.args.get('limit', type=int)
+    offset = request.args.get('offset', type=int) or 0
+    store = dataset_store()
+    items = store.list(sector=sector, q=query, fmt=fmt, limit=limit, offset=offset)
+    return jsonify({
+        "status": "success",
+        "count": len(items),
+        "total": store.count(sector=sector, q=query, fmt=fmt),
+        "sector_filter": sector,
+        "format_filter": fmt,
+        "q": query,
+        "limit": limit,
+        "offset": offset,
+        "datasets": items,
+    })
+
+
+@datacenter_bp.route('/datasets/stats', methods=['GET'])
+def dataset_stats():
+    """Catalog shape: how many datasets per sector and per format."""
+    store = dataset_store()
+    formats = {}
+    for item in store.list():
+        fmt = (item.get("metadata") or {}).get("format", "unknown")
+        formats[fmt] = formats.get(fmt, 0) + 1
+    return jsonify({
+        "status": "success",
+        "total": store.count(),
+        "sectors": store.sectors(),
+        "formats": formats,
+    })
+
+
+@datacenter_bp.route('/datasets/seed', methods=['POST'])
+def seed_datasets():
+    """Register the shipped file catalog entries that are missing from storage.
+
+    Seeding never overwrites: a name that already exists in the store keeps its
+    stored metadata, so a deployment can edit registrations safely.
+    """
+    added = dataset_store().seed_from_catalog(dataset_catalog.list_datasets())
+    return jsonify({"status": "success", "seeded": added,
+                    "total": dataset_store().count()})
+
+
+@datacenter_bp.route('/datasets/<name>', methods=['GET'])
+def get_dataset(name):
+    """Get metadata of a single dataset"""
+    info = dataset_store().get(name)
+    if not info:
+        return jsonify({"error": f"Dataset {name} not found"}), 404
+    return jsonify({"status": "success", "dataset": info})
+
+
+@datacenter_bp.route('/datasets/<name>/records', methods=['GET'])
+def get_dataset_records(name):
+    """Read records of a dataset (csv/gpkg/json/tif...)"""
+    limit = request.args.get('limit', type=int)
+    return _dataset_response(name, limit=limit)
+
+
+@datacenter_bp.route('/datasets/<name>/preview', methods=['GET'])
+def preview_dataset(name):
+    """First rows plus the column list, for a catalog browser."""
+    rows = request.args.get('rows', 10, type=int)
+    info = dataset_store().get(name)
+    if not info:
+        return jsonify({"error": f"Dataset {name} not found"}), 404
+    try:
+        data = _read_dataset_payload(info, limit=rows)
+    except Exception as e:
+        logger.exception(f"Error previewing dataset {name}")
+        return jsonify({"error": str(e)}), 500
+
+    columns = []
+    if isinstance(data, list):
+        for row in data:
+            for key in row:
+                if key not in columns:
+                    columns.append(key)
+    elif isinstance(data, dict):
+        columns = list(data.keys())
+    return jsonify({
+        "status": "success",
+        "dataset": name,
+        "kind": "records" if isinstance(data, list) else "structured",
+        "columns": columns,
+        "rows": data if isinstance(data, list) else None,
+        "preview": data if not isinstance(data, list) else None,
+    })
+
+
+@datacenter_bp.route('/datasets', methods=['POST'])
+def register_dataset():
+    """Register a new dataset in the catalog"""
+    data = request.get_json(silent=True)
+    if not data or not data.get('name'):
+        return jsonify({"error": "Missing required field: name"}), 400
+
+    name = data['name']
+    if name in _RESERVED_DATASET_NAMES:
+        return jsonify({"error": f"Dataset name {name} is reserved by the catalog API"}), 400
+
+    stored = dataset_store().add(
+        name, data.get('description', ''), data.get('data_type', 'file'),
+        data.get('path_or_table', ''), data.get('metadata') or {})
+    if not stored:
+        return jsonify({"error": f"Dataset {name} already exists"}), 409
+
+    logger.info(f"Dataset registered: {name} -> {data.get('path_or_table', '')}")
+    return jsonify({"status": "success", "name": name,
+                    "dataset": dataset_store().get(name),
+                    "message": "Dataset registered successfully"})
+
+
+@datacenter_bp.route('/datasets/<name>', methods=['PUT'])
+def update_dataset(name):
+    """Update the metadata of one dataset.
+
+    Omitted fields keep their stored value and ``metadata`` is merged unless the
+    caller asks for a replacement, so a partial edit cannot wipe catalog details.
+    """
+    data = request.get_json(silent=True)
+    if data is None:
+        return jsonify({"error": "No JSON data provided"}), 400
+
+    store = dataset_store()
+    if not store.get(name):
+        return jsonify({"error": f"Dataset {name} not found"}), 404
+
+    updated = store.update(
+        name,
+        description=data.get('description'),
+        data_type=data.get('data_type'),
+        path_or_table=data.get('path_or_table'),
+        metadata=data.get('metadata'),
+        merge_metadata=bool(data.get('merge_metadata', True)),
+    )
+    if not updated:
+        return jsonify({"error": "Nothing to update"}), 400
+    return jsonify({"status": "success", "name": name,
+                    "dataset": store.get(name),
+                    "message": "Dataset updated successfully"})
+
+
+@datacenter_bp.route('/datasets/<name>', methods=['DELETE'])
+def delete_dataset(name):
+    """Remove a dataset registration from the catalog.
+
+    Only metadata is deleted, never the data file: removing a file from a shared
+    data directory is an operator decision, not a side effect of an API call.
+    """
+    removed = dataset_store().delete(name)
+    if not removed:
+        return jsonify({"error": f"Dataset {name} not found"}), 404
+    logger.info(f"Dataset removed: {name}")
+    return jsonify({"status": "success", "name": name,
+                    "message": "Dataset deleted successfully"})

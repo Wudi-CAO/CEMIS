@@ -1,0 +1,391 @@
+{
+  "datasets": {
+    "vehicles_population_beijing_2020": {
+      "description": "Motor vehicle population by vehicle type (demo)",
+      "data_type": "file",
+      "path_or_table": "data/beijing2020_demo/vehicles_population.csv",
+      "metadata": {
+        "sector": "vehicles",
+        "format": "csv"
+      }
+    },
+    "vehicles_age_distribution_beijing_2020": {
+      "description": "Vehicle age distribution by vehicle type (demo)",
+      "data_type": "file",
+      "path_or_table": "data/beijing2020_demo/vehicles_age_distribution.csv",
+      "metadata": {
+        "sector": "vehicles",
+        "format": "csv"
+      }
+    },
+    "vehicles_vmt_beijing_2020": {
+      "description": "Vehicle miles traveled by type and road (demo)",
+      "data_type": "file",
+      "path_or_table": "data/beijing2020_demo/vehicles_vmt.csv",
+      "metadata": {
+        "sector": "vehicles",
+        "format": "csv"
+      }
+    },
+    "vehicles_fuel_types_beijing_2020": {
+      "description": "Vehicle fuel type shares (demo)",
+      "data_type": "file",
+      "path_or_table": "data/beijing2020_demo/vehicles_fuel_types.csv",
+      "metadata": {
+        "sector": "vehicles",
+        "format": "csv"
+      }
+    },
+    "traffic_speed_beijing_2020": {
+      "description": "Average traffic speed by vehicle type and road (demo)",
+      "data_type": "file",
+      "path_or_table": "data/beijing2020_demo/traffic_speed.csv",
+      "metadata": {
+        "sector": "traffic",
+        "format": "csv"
+      }
+    },
+    "traffic_flow_beijing_2020": {
+      "description": "Traffic flow by vehicle type and road (demo)",
+      "data_type": "file",
+      "path_or_table": "data/beijing2020_demo/traffic_flow.csv",
+      "metadata": {
+        "sector": "traffic",
+        "format": "csv"
+      }
+    },
+    "met_beijing_2020": {
+      "description": "Monthly meteorological data (demo)",
+      "data_type": "file",
+      "path_or_table": "data/beijing2020_demo/met_beijing_2020.csv",
+      "metadata": {
+        "sector": "met",
+        "format": "csv"
+      }
+    },
+    "power_fuels_beijing2021": {
+      "description": "Thermal power plant fuel consumption",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_power/fuels.csv",
+      "metadata": {
+        "sector": "power",
+        "format": "csv"
+      }
+    },
+    "power_plants_beijing2021": {
+      "description": "Power plant locations and capacity",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_power/plants.csv",
+      "metadata": {
+        "sector": "power",
+        "format": "csv"
+      }
+    },
+    "power_emissions_beijing2021": {
+      "description": "Computed power sector annual emissions by plant",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_power.csv",
+      "metadata": {
+        "sector": "power",
+        "format": "csv",
+        "derived": true
+      }
+    },
+    "aviation_fleet_beijing2021": {
+      "description": "Aircraft fleet composition",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_aviation/fleet.csv",
+      "metadata": {
+        "sector": "aviation",
+        "format": "csv"
+      }
+    },
+    "aviation_movements_beijing2021": {
+      "description": "Monthly aircraft movements by airport",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_aviation/movements.csv",
+      "metadata": {
+        "sector": "aviation",
+        "format": "csv"
+      }
+    },
+    "aviation_emissions_beijing2021": {
+      "description": "Computed aviation LTO emissions",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_aviation.csv",
+      "metadata": {
+        "sector": "aviation",
+        "format": "csv",
+        "derived": true
+      }
+    },
+    "heating_fuels_beijing2021": {
+      "description": "Heating sector fuel consumption",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_heating/fuels.csv",
+      "metadata": {
+        "sector": "heating",
+        "format": "csv"
+      }
+    },
+    "heating_boilers_beijing2021": {
+      "description": "Boiler locations and capacity",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_heating/boilers.csv",
+      "metadata": {
+        "sector": "heating",
+        "format": "csv"
+      }
+    },
+    "heating_parcels_beijing2021": {
+      "description": "Heating source parcel geometries",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_heating/heating_parcels.gpkg",
+      "metadata": {
+        "sector": "heating",
+        "format": "gpkg"
+      }
+    },
+    "heating_emissions_beijing2021": {
+      "description": "Computed heating sector annual emissions by source",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_heating.csv",
+      "metadata": {
+        "sector": "heating",
+        "format": "csv",
+        "derived": true
+      }
+    },
+    "industrial_energy_fuels_beijing2021": {
+      "description": "Industrial energy fuel consumption",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_industrial_energy/fuels.csv",
+      "metadata": {
+        "sector": "industrial_energy",
+        "format": "csv"
+      }
+    },
+    "industrial_energy_parcels_beijing2021": {
+      "description": "Industrial parcel locations",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_industrial_energy/parcels.csv",
+      "metadata": {
+        "sector": "industrial_energy",
+        "format": "csv"
+      }
+    },
+    "industrial_energy_enterprises_beijing2021": {
+      "description": "Enterprise allocation weights",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_industrial_energy/enterprises.csv",
+      "metadata": {
+        "sector": "industrial_energy",
+        "format": "csv"
+      }
+    },
+    "industrial_energy_emissions_beijing2021": {
+      "description": "Computed industrial energy point-source emissions",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_industrial_energy.csv",
+      "metadata": {
+        "sector": "industrial_energy",
+        "format": "csv",
+        "derived": true
+      }
+    },
+    "industrial_process_activities_beijing2021": {
+      "description": "Industrial process activity data and intensities",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_industrial_process/activities.csv",
+      "metadata": {
+        "sector": "industrial_process",
+        "format": "csv"
+      }
+    },
+    "industrial_process_sites_beijing2021": {
+      "description": "Industrial process site shares",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_industrial_process/sites.csv",
+      "metadata": {
+        "sector": "industrial_process",
+        "format": "csv"
+      }
+    },
+    "industrial_process_emissions_beijing2021": {
+      "description": "Computed industrial process emissions by site",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_industrial_process.csv",
+      "metadata": {
+        "sector": "industrial_process",
+        "format": "csv",
+        "derived": true
+      }
+    },
+    "buildings_fuels_beijing2021": {
+      "description": "Building sector fuel consumption",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_buildings/fuels.csv",
+      "metadata": {
+        "sector": "buildings",
+        "format": "csv"
+      }
+    },
+    "buildings_footprints_beijing2021": {
+      "description": "Building footprint sample geometries",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_buildings/buildings_sample.gpkg",
+      "metadata": {
+        "sector": "buildings",
+        "format": "gpkg"
+      }
+    },
+    "buildings_normalization_beijing2021": {
+      "description": "Citywide normalization parameters for buildings",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_buildings/normalization.json",
+      "metadata": {
+        "sector": "buildings",
+        "format": "json"
+      }
+    },
+    "buildings_emissions_beijing2021": {
+      "description": "Computed building-level emission sample",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_buildings_sample.gpkg",
+      "metadata": {
+        "sector": "buildings",
+        "format": "gpkg",
+        "derived": true
+      }
+    },
+    "agriculture_fuels_beijing2021": {
+      "description": "Agriculture fuel consumption",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_agriculture/fuels.csv",
+      "metadata": {
+        "sector": "agriculture",
+        "format": "csv"
+      }
+    },
+    "agriculture_land_beijing2021": {
+      "description": "Agricultural parcel sample geometries",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_agriculture/sample_farmland.gpkg",
+      "metadata": {
+        "sector": "agriculture",
+        "format": "gpkg"
+      }
+    },
+    "agriculture_normalization_beijing2021": {
+      "description": "Citywide area denominator for agriculture",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_agriculture/normalization.json",
+      "metadata": {
+        "sector": "agriculture",
+        "format": "json"
+      }
+    },
+    "agriculture_emissions_beijing2021": {
+      "description": "Computed agriculture parcel-level emission sample",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_agriculture_sample.gpkg",
+      "metadata": {
+        "sector": "agriculture",
+        "format": "gpkg",
+        "derived": true
+      }
+    },
+    "roads_network_beijing2021": {
+      "description": "Road segment sample geometries and attributes",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_roads/roads_sample.gpkg",
+      "metadata": {
+        "sector": "roads",
+        "format": "gpkg"
+      }
+    },
+    "roads_co2_factors_beijing2021": {
+      "description": "MOVES CO2 emission factors by source type and speed bin",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_roads/co2_factors.csv",
+      "metadata": {
+        "sector": "roads",
+        "format": "csv"
+      }
+    },
+    "roads_speed_weekday_beijing2021": {
+      "description": "Weekday hourly average speeds",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_roads/weekday_avgSpeed.csv",
+      "metadata": {
+        "sector": "roads",
+        "format": "csv"
+      }
+    },
+    "roads_speed_weekend_beijing2021": {
+      "description": "Weekend hourly average speeds",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_roads/weekend_avgSpeed.csv",
+      "metadata": {
+        "sector": "roads",
+        "format": "csv"
+      }
+    },
+    "roads_source_type_fraction_beijing2021": {
+      "description": "Hourly vehicle source type fractions",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_roads/sourceTypeFraction_road_hour.csv",
+      "metadata": {
+        "sector": "roads",
+        "format": "csv"
+      }
+    },
+    "roads_emissions_beijing2021": {
+      "description": "Computed road segment hourly emission sample",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_roads_sample.gpkg",
+      "metadata": {
+        "sector": "roads",
+        "format": "gpkg",
+        "derived": true
+      }
+    },
+    "grid_city_mask_beijing2021": {
+      "description": "500 m city boundary raster mask",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_grid/city_mask_500m.tif",
+      "metadata": {
+        "sector": "grid",
+        "format": "tif"
+      }
+    },
+    "grid_runways_beijing2021": {
+      "description": "Airport runway centerlines for aviation gridding",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_grid/runways.csv",
+      "metadata": {
+        "sector": "grid",
+        "format": "csv"
+      }
+    },
+    "grid_sample_inputs_beijing2021": {
+      "description": "Grid input manifest of eight sector outputs",
+      "data_type": "file",
+      "path_or_table": "data/beijing2021_grid/sample_inputs.json",
+      "metadata": {
+        "sector": "grid",
+        "format": "json"
+      }
+    },
+    "grid_total_beijing2021": {
+      "description": "Total 500 m annual CO2 grid (nine rasters under output dir)",
+      "data_type": "file",
+      "path_or_table": "output/beijing2021_grid_sample/total_500m_2021.tif",
+      "metadata": {
+        "sector": "grid",
+        "format": "tif",
+        "derived": true
+      }
+    }
+  }
+}

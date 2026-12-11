@@ -1,5 +1,5 @@
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -13,6 +13,8 @@ import time
 import json
 import os
 import traceback
+from pathlib import Path
+
 
 # Configure logging
 logging.basicConfig(
@@ -22,21 +24,15 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 sys.path.insert(
-    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "./", "..", "..")
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 )
 
 from services.calc.emi.road_avg_speed_fraction import run_calculate_dist
 from utils.remote import get_api_client, get_mq_client
 from utils.logger import RemoteLogger, LoggerLevel
 
-# Import road department calculation modules
-from services.calc.emi.roads_hour_avgSpeed import run_calculate_road_avg_speed
-from services.calc.emi.roads_hour_avgFlow import run_calculate_road_avg_flow
-from services.calc.emi.roads_hour_EI import run_calculate_ei
-from services.calc.emi.roads_hour_sourceTypeFlow import run_generate_type_flow
-from services.calc.emi.roads_hour_sourceTypeEF import run_generate_type_ef
-
-from services.calc.emi.road_avg_speed_fraction import run_calculate_dist
+from config import DATA_STORE_ROOT_DIR
+from services.calc.emi.roads_GHG import run_road_case
 from services.calc.moves.moves import MOVES
 
 TOPIC_RUN_EMI_ROAD = "emi_road_calc_job"
@@ -207,42 +203,27 @@ def run_emi_road_handler(topic: str, content: str):
         
         logger.debug("Marked task as 'In Progress' in remote system")
 
-        # Road average speed
-        logger.info(f"Running calculate_road_avg_speed for job ID: {job_id}")
-        run_calculate_road_avg_speed()
-        logger.info(f"calculate_road_avg_speed processing completed for job ID: {job_id}")
-        rmtlog.print(job_id, f"calculate_road_avg_speed processing completed")
+        input_dir = content.get("input_dir")
+        output_file = content.get("output_file")
+        if not input_dir or not output_file:
+            if not DATA_STORE_ROOT_DIR:
+                raise ValueError("Provide input_dir and output_file for the road calculation.")
+            root = Path(DATA_STORE_ROOT_DIR)
+            input_dir = input_dir or root / "beijing2021_roads"
+            job_key = str(job_id)
+            if not job_key.replace("-", "").replace("_", "").isalnum():
+                raise ValueError("Provide output_file for job IDs containing special characters.")
+            output_file = output_file or root / "results" / f"road_{job_key}.gpkg"
 
-        # Generate hourly/road-level vehicle emission factors
-        logger.info(f"Running generate_type_ef for job ID: {job_id}")
-        run_generate_type_ef()
-        logger.info(f"generate_type_ef processing completed for job ID: {job_id}")
-        rmtlog.print(job_id, f"generate_type_ef processing completed")
-
-        # Generate hourly/road-level road average traffic flow
-        logger.info(f"Running calculate_road_avg_flow for job ID: {job_id}")
-        run_calculate_road_avg_flow()
-        logger.info(f"calculate_road_avg_flow processing completed for job ID: {job_id}")
-        rmtlog.print(job_id, f"calculate_road_avg_flow processing completed")
-
-        # Generate hourly/road-level, vehicle-type traffic flow veh/h
-        logger.info(f"Running generate_type_flow for job ID: {job_id}")
-        run_generate_type_flow()
-        logger.info(f"generate_type_flow processing completed for job ID: {job_id}")
-        rmtlog.print(job_id, f"generate_type_flow processing completed")
-
-        # Calculate emission intensity
-        logger.info(f"Running calculate_ei for job ID: {job_id}")
-        run_calculate_ei()
-        logger.info(f"calculate_ei processing completed for job ID: {job_id}")
-        rmtlog.print(job_id, f"calculate_ei processing completed")
+        run_road_case(input_dir, output_file, roads_file=content.get("roads_file"))
+        rmtlog.print(job_id, f"Road results written to {output_file}")
 
         remote.put(
             apipath="/computing/task",
             data={
                 "id": job_id,
                 "Execution Status": "Completed",
-                "Execution Result": f"Road emission calculation task ID {job_id} processed successfully",
+                "Execution Result": f"Road result file written to {output_file}",
             },
         )
 

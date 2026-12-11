@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -20,7 +20,7 @@ from utils.remote import get_api_client, get_mq_client
 from utils.logger import RemoteLogger, LoggerLevel
 
 # Import agriculture department calculation module
-from services.calc.emi.agriculture_GHG_space import run_agriculture_ghg_calc
+from services.calc.emi.agriculture_GHG_space import run_agriculture_case, run_agriculture_ghg_calc
 
 TOPIC_RUN_EMI_AGRICULTURE = "emi_agriculture_calc_job"
 
@@ -71,6 +71,7 @@ def run_emi_agriculture_handler(topic: str, content: str):
     global client
 
     job_id = content.get("jobid", None)
+    remote = None
 
     try:
         if job_id is None:
@@ -94,13 +95,17 @@ def run_emi_agriculture_handler(topic: str, content: str):
             emission_payload = content.get("total_annual_agriculture")
 
         emission_agriculture = _resolve_optional_float(emission_payload, "emission_agriculture")
-        city_admin_file = content.get("city_admin_file") or content.get("beijing_admin_file", "")
-        if not city_admin_file:
-            raise ValueError("Field 'city_admin_file' is required")
+        fuel_file = content.get("fuel_file")
+        city_admin_file = content.get("city_admin_file") or content.get("beijing_admin_file")
         input_landuse_file = content.get("input_landuse_file", "")
         output_file = content.get("output_file", "")        
         # Execute agriculture department calculation
-        run_agriculture_ghg_calc(emission_agriculture, city_admin_file, input_landuse_file, output_file)
+        if fuel_file and emission_agriculture is None:
+            run_agriculture_case(fuel_file, input_landuse_file, output_file, city_admin_file)
+        elif not fuel_file and emission_agriculture is not None and city_admin_file:
+            run_agriculture_ghg_calc(emission_agriculture, city_admin_file, input_landuse_file, output_file)
+        else:
+            raise ValueError("Supply a fuel file, or an explicit total with a city boundary")
         rmtlog.print(job_id, f"Agriculture department emission calculation processing completed")
 
         remote.put(
@@ -117,14 +122,15 @@ def run_emi_agriculture_handler(topic: str, content: str):
     except Exception as e:
         traceback.print_exc()
         rmtlog.print(job_id, f"Error processing task: {e}")
-        remote.put(
-            apipath="/computing/task",
-            data={
-                "id": job_id,
-                "Execution Status": "Failed",
-                "Execution Result": f"Agriculture department emission calculation task ID {job_id} failed to run",
-            },
-        )
+        if remote is not None:
+            remote.put(
+                apipath="/computing/task",
+                data={
+                    "id": job_id,
+                    "Execution Status": "Failed",
+                    "Execution Result": f"Agriculture department emission calculation task ID {job_id} failed to run",
+                },
+            )
     finally:
         client.ack(TOPIC_RUN_EMI_AGRICULTURE)
 

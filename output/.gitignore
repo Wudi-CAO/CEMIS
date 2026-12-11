@@ -1,2 +1,10 @@
 *
 !.gitignore
+!beijing2021_aviation.csv
+!beijing2021_power.csv
+!beijing2021_heating.csv
+!beijing2021_industrial_energy.csv
+!beijing2021_industrial_process.csv
+!beijing2021_agriculture_sample.gpkg
+!beijing2021_buildings_sample.gpkg
+!beijing2021_roads_sample.gpkg

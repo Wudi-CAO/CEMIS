@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -20,7 +20,7 @@ from utils.remote import get_api_client, get_mq_client
 from utils.logger import RemoteLogger, LoggerLevel
 
 # Import buildings department calculation module
-from services.calc.emi.buildings_GHG_space import run_buildings_ghg_calc
+from services.calc.emi.buildings_GHG_space import run_buildings_case, run_buildings_ghg_calc
 
 TOPIC_RUN_EMI_BUILDINGS = "emi_buildings_calc_job"
 
@@ -71,6 +71,7 @@ def run_emi_buildings_handler(topic: str, content: str):
     global client
 
     job_id = content.get("jobid", None)
+    remote = None
 
     try:
         if job_id is None:
@@ -95,14 +96,17 @@ def run_emi_buildings_handler(topic: str, content: str):
         emission_commercial = _resolve_optional_float(content.get("total_annual_commercial"), "emission_commercial")
         emission_public = _resolve_optional_float(content.get("total_annual_public"), "emission_public")
 
-        # Execute buildings department calculation
-        run_buildings_ghg_calc(
-            input_file,
-            output_file,
-            emission_residential=emission_residential,
-            emission_commercial=emission_commercial,
-            emission_public=emission_public,
-        )
+        fuel_file = content.get("fuel_file")
+        normalization_file = content.get("normalization_file") or None
+        legacy_totals = (emission_residential, emission_commercial, emission_public)
+        if fuel_file:
+            if any(value is not None for value in legacy_totals):
+                raise ValueError("Supply the fuel table or three explicit annual totals")
+            run_buildings_case(fuel_file, input_file, output_file, normalization_file=normalization_file)
+        else:
+            if normalization_file is not None:
+                raise ValueError("Citywide normalization requires a fuel table")
+            run_buildings_ghg_calc(input_file, output_file, *legacy_totals)
         rmtlog.print(job_id, f"Buildings department emission calculation processing completed")
 
         remote.put(
@@ -119,14 +123,15 @@ def run_emi_buildings_handler(topic: str, content: str):
     except Exception as e:
         traceback.print_exc()
         rmtlog.print(job_id, f"Error processing task: {e}")
-        remote.put(
-            apipath="/computing/task",
-            data={
-                "id": job_id,
-                "Execution Status": "Failed",
-                "Execution Result": f"Buildings department emission calculation task ID {job_id} failed to run",
-            },
-        )
+        if remote is not None:
+            remote.put(
+                apipath="/computing/task",
+                data={
+                    "id": job_id,
+                    "Execution Status": "Failed",
+                    "Execution Result": f"Buildings department emission calculation task ID {job_id} failed to run",
+                },
+            )
     finally:
         client.ack(TOPIC_RUN_EMI_BUILDINGS)
 

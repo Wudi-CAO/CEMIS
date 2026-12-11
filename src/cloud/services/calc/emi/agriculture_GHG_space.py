@@ -1,124 +1,120 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
-Author: CEMIS Dev Group
+"""Calculate direct fuel CO2 from agriculture, forestry, livestock and fisheries.
+
+Project: CEMIS (Community Emission Modeling Information System)
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
 
+import argparse
+import json
+from decimal import InvalidOperation
+from pathlib import Path
+
 import geopandas as gpd
-import os
+import numpy as np
+import pandas as pd
+from shapely import union_all
+
+from .power_GHG import calculate_fuel_co2_t, nonnegative, read_csv
 
 
-DEFAULT_EMISSION_AGRICULTURE = 14.626  # 10,000 tCO2, 2021 Beijing
+def calculate_agriculture_total_t(fuel_file):
+    fields = ("fuel", "activity", "factor_10000_tco2_per_activity_unit")
+    return calculate_fuel_co2_t(read_csv(Path(fuel_file), fields))
 
 
-def run_agriculture_ghg_calc(
-    emission_agriculture,
-    city_admin_file,
-    input_landuse_file,
-    output_file,
-):
-    """
-    Execute agricultural sector GHG calculation
-    
-    Args:
-        emission_agriculture (float): Total agricultural emissions (10,000 tCO2)
-        city_admin_file (str): Administrative division data file path
-        input_landuse_file (str): Land use data file path
-        output_file (str): Output file path
-    """
-    
+def to_wgs84(features):
+    if features.crs is None:
+        return features.set_crs(4326)
+    return features.to_crs(4326)
+
+
+def select_agricultural_land(boundary_file, landuse_file):
+    """Select class 3 polygons within the study boundary from the source layer."""
+    boundary = to_wgs84(gpd.read_file(boundary_file))
+    city = union_all(boundary.geometry.array)
+    if city.is_empty:
+        raise ValueError("The administrative boundary must contain a geometry")
+
+    source_crs = gpd.read_file(landuse_file, rows=0).crs or boundary.crs
+    extent = tuple(boundary.to_crs(source_crs).total_bounds)
+    land = to_wgs84(gpd.read_file(landuse_file, bbox=extent))
+    return land.loc[land["gridcode"].eq(3) & land.geometry.within(city)].copy()
+
+
+def allocate_agricultural_emissions(land, total_t, citywide_area=None):
+    if land.empty:
+        raise ValueError("No agricultural land polygons found")
+    if not land.geometry.geom_type.isin(["Polygon", "MultiPolygon"]).all() or land.geometry.is_empty.any():
+        raise ValueError("Agricultural land must contain nonempty polygon geometries")
+    area = pd.to_numeric(land["area"])
+    selected_area = area.sum()
+    if not np.isfinite(area).all() or (area < 0).any() or not np.isfinite(selected_area) or selected_area <= 0:
+        raise ValueError("Agricultural land must have finite, nonnegative areas with a positive sum")
+    total_area = selected_area
+    if citywide_area is not None:
+        total_area = float(nonnegative(str(citywide_area)))
+        if not np.isfinite(total_area) or total_area < selected_area:
+            raise ValueError("Citywide area must be finite and at least the selected land area")
+
+    result = to_wgs84(land.drop(columns=["gridcode"], errors="ignore")).copy()
+    result["area_ratio"] = area / total_area
+    result["tCO2"] = result["area_ratio"] * float(total_t)
+    return result
+
+
+def run_agriculture_case(fuel_file, land_file, output_file, boundary_file=None, normalization_file=None):
+    """Calculate emissions from fuels and allocate them to selected agricultural land."""
+    inputs = (fuel_file, land_file, boundary_file, normalization_file)
+    if Path(output_file).resolve() in {Path(path).resolve() for path in inputs if path is not None}:
+        raise ValueError("The output path must differ from all input paths")
+    total_t = calculate_agriculture_total_t(fuel_file)
+    if boundary_file is None:
+        land = gpd.read_file(land_file)
+    else:
+        land = select_agricultural_land(boundary_file, land_file)
+    citywide_area = None
+    if normalization_file is not None:
+        with Path(normalization_file).open(encoding="utf-8-sig") as source:
+            normalization = json.load(source)
+        if not isinstance(normalization, dict) or normalization.get("total_area_m2") is None:
+            raise ValueError("Normalization parameters must contain total_area_m2")
+        citywide_area = normalization["total_area_m2"]
+    result = allocate_agricultural_emissions(land, total_t, citywide_area)
+    result.to_file(output_file, index=False)
+    return total_t, len(result)
+
+
+def run_agriculture_ghg_calc(emission_agriculture, city_admin_file, input_landuse_file, output_file):
+    """Allocate an explicit service total given in 10,000 tonnes of CO2."""
     if emission_agriculture is None:
-        emission_agriculture = DEFAULT_EMISSION_AGRICULTURE
-    if not city_admin_file:
-        raise ValueError("Administrative division file path is required")
+        raise ValueError("An explicit annual agriculture total or fuel table is required")
+    if Path(output_file).resolve() in {Path(city_admin_file).resolve(), Path(input_landuse_file).resolve()}:
+        raise ValueError("The output path must differ from all input paths")
+    total_t = nonnegative(str(emission_agriculture)) * 10_000
+    land = select_agricultural_land(city_admin_file, input_landuse_file)
+    result = allocate_agricultural_emissions(land, total_t)
+    result.drop(columns="area_ratio").to_file(output_file, index=False)
+    return True
 
-    # Final result coordinate system (WGS 84)
-    OUTPUT_CRS = "EPSG:4326"
-    
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fuels", type=Path, required=True, help="Fuel activities and emission factors CSV")
+    parser.add_argument("--land", type=Path, required=True, help="Prepared agricultural land or source land use")
+    parser.add_argument("--boundary", type=Path, help="City boundary for selecting class 3 from source land use")
+    parser.add_argument("--normalization", type=Path, help="Citywide land area parameters for a subset")
+    parser.add_argument("--output", type=Path, required=True, help="Destination for the annual spatial result")
+    args = parser.parse_args()
     try:
-        # Step 1: Read administrative division data
-        print("Reading administrative division data...")
-        city_admin = gpd.read_file(city_admin_file)
-        
-        # Step 2: Prepare target city boundary and convert to WGS84 if necessary
-        print("Preparing target city boundary...")
-        if len(city_admin) == 0:
-            raise ValueError("Target administrative region not found")
-        city_gdf = city_admin.copy()
-        
-        # Convert to projection
-        if city_gdf.crs is None:
-            city_gdf = city_gdf.set_crs("EPSG:4326")
-        elif city_gdf.crs != "EPSG:4326":
-            print(f"Converting administrative boundary CRS: {city_gdf.crs} → EPSG:4326")
-            city_gdf = city_gdf.to_crs("EPSG:4326")
-                
-        city_geom = city_gdf.geometry.union_all()
-        
-        # Step 3: Read land use data and convert to same UTM projection
-        print("Reading land use data...")
-        landuse_gdf = gpd.read_file(input_landuse_file)
+        total, count = run_agriculture_case(args.fuels, args.land, args.output, args.boundary, args.normalization)
+    except (OSError, KeyError, ValueError, InvalidOperation) as exc:
+        parser.error(str(exc))
+    print(f"Citywide annual agricultural fuel emissions: {total:,.2f} t CO2")
+    print(f"Wrote allocation for {count:,} polygons")
+    return 0
 
-        if landuse_gdf.crs is None:
-            landuse_gdf = landuse_gdf.set_crs("EPSG:4326")
-        elif landuse_gdf.crs != "EPSG:4326":
-            print(f"Converting land data CRS: {landuse_gdf.crs} → EPSG:4326")
-            landuse_gdf = landuse_gdf.to_crs("EPSG:4326")
-        
-        # Step 4: Extract agricultural land features within the target city (gridcode=3)
-        print("Extracting agricultural land features within target city...")
-        # Spatial filtering: Select features within the target administrative boundaries
-        within_mask = landuse_gdf.geometry.within(city_geom)
-        agri_mask = (landuse_gdf["gridcode"] == 3) & within_mask
-        agri_gdf = landuse_gdf[agri_mask].copy()
-        
-        # Verify if agricultural land is found
-        if len(agri_gdf) == 0:
-            raise ValueError("No agricultural land features found within the target administrative region (gridcode=3)")
-        
-        # Calculate total area
-        total_area = agri_gdf['area'].sum()
-        
-        # Add area ratio column (allocation factor)
-        agri_gdf['area_ratio'] = agri_gdf['area'] / total_area
-        
-        # Step 6: Allocate carbon emissions
-        print("Allocating carbon emissions...")
-        # Convert 10,000 tCO2 to tCO2 
-        emission_agriculture_t = emission_agriculture * 10000
-        
-        # Calculate emissions for each polygon (kg)
-        agri_gdf['tCO2'] = agri_gdf['area_ratio'] * emission_agriculture_t
 
-        
-        # Step 7: Convert coordinate system to WGS 84 (EPSG:4326)
-        print(f"Converting results to target coordinate system ({OUTPUT_CRS})...")
-        final_gdf = agri_gdf.to_crs(OUTPUT_CRS)
-        
-        # Step 8: Save results (WGS84 coordinate system)
-        print("Saving results...")
-        # Remove intermediate calculation columns
-        final_gdf = final_gdf.drop(columns=['gridcode', 'area_ratio'])
-        final_gdf.to_file(output_file, encoding='utf-8')
-        
-        # Print summary statistics
-        print("\n" + "="*40)
-        print("Allocation Results Summary")
-        print("="*40)
-        print(f"Number of agricultural land features within target city: {len(final_gdf)}")
-        print(f"Total agricultural land area within target city: {total_area:,.3f} square meters")
-        print(f"Total allocated emissions: {emission_agriculture_t:,.3f} tCO2")
-        print(f"Average emission density: {emission_agriculture_t * 1000 / total_area:,.3f} kg/m²")
-        print(f"Minimum emission: {agri_gdf['tCO2'].min():.3f} t")
-        print(f"Maximum emission: {agri_gdf['tCO2'].max():.3f} t")
-        print(f"Results successfully saved to: {os.path.abspath(output_file)}")
-        print("-"*40)
-        
-        print(f"Agricultural carbon emission spatial allocation completed, results saved to: {output_file}")
-        return True
-        
-    except Exception as e:
-        print(f"Error during agricultural carbon emission spatial allocation: {e}")
-        return False
+if __name__ == "__main__":
+    raise SystemExit(main())
+

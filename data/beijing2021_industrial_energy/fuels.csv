@@ -1,0 +1,10 @@
+fuel,industry,non_energy,construction,activity_unit,factor_10000_tco2_per_activity_unit,yearbook_column
+Raw Coal,29.96,0,0,10000 t fuel,2.160,B
+Gasoline,7.29,0,7.41,10000 t fuel,3.043,H
+Kerosene,0.05,0,0,10000 t fuel,3.152,I
+Diesel Oil,10.21,0,14.62,10000 t fuel,3.145,J
+LPG,23.42,0,0.43,10000 t fuel,2.924,R
+Refinery Gas,60.45,3.24,0,10000 t fuel,3.042,S
+Other Petroleum Products,116.76,96.21,0,10000 t fuel,2.889,T
+Natural Gas,11.57,0,0.24,100 million m3,21.6501,U
+Liquefied Natural Gas,1.37,0,0,10000 t fuel,2.864,V

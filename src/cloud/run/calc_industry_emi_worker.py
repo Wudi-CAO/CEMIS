@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -21,6 +21,7 @@ from utils.logger import RemoteLogger, LoggerLevel
 
 # Import industry department calculation module
 from services.calc.emi.industry_GHG_space import run_industry_ghg_calc
+from services.calc.emi.industrial_energy_GHG import run_industrial_energy
 
 TOPIC_RUN_EMI_INDUSTRY = "emi_industry_calc_job"
 
@@ -58,7 +59,11 @@ def run_emi_industry_handler(topic: str, content: str):
         output_file = content.get("output_file", "")
 
         # Execute industry department calculation
-        run_industry_ghg_calc(companies_file, landuse_file, output_file)
+        fuel_file = content.get("fuel_file")
+        if fuel_file:
+            run_industrial_energy(fuel_file, landuse_file, companies_file, output_file)
+        elif not run_industry_ghg_calc(companies_file, landuse_file, output_file):
+            raise RuntimeError("Industrial spatial allocation failed")
         rmtlog.print(job_id, f"Industry department emission calculation processing completed")
 
         remote.put(

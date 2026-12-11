@@ -1,0 +1,22 @@
+yearbook_cell,category,fuel,activity,activity_unit,retained_share,factor_10000_tco2_per_activity_unit
+B35,residential,Raw Coal,4.72,10000 t fuel,1,2.187
+E35,residential,Briquettes,14.3,10000 t fuel,1,1.9698
+H35,residential,Gasoline,379.2,10000 t fuel,0,3.043
+I35,residential,Kerosene,0,10000 t fuel,1,3.152
+J35,residential,Diesel Oil,0,10000 t fuel,0.05,3.145
+R35,residential,LPG,10.48,10000 t fuel,1,2.924
+U35,residential,Natural Gas,17.56,100 million m3,1,21.6501
+B33,commercial,Raw Coal,0,10000 t fuel,1,2.187
+E33,commercial,Briquettes,0,10000 t fuel,1,1.9698
+H33,commercial,Gasoline,17.44,10000 t fuel,0.05,3.043
+I33,commercial,Kerosene,0,10000 t fuel,1,3.152
+J33,commercial,Diesel Oil,3.95,10000 t fuel,0.65,3.145
+R33,commercial,LPG,1.92,10000 t fuel,1,2.924
+U33,commercial,Natural Gas,5.43,100 million m3,1,21.6501
+B34,public,Raw Coal,0,10000 t fuel,1,2.187
+E34,public,Briquettes,0,10000 t fuel,1,1.9698
+H34,public,Gasoline,35.91,10000 t fuel,0.05,3.043
+I34,public,Kerosene,0.61,10000 t fuel,1,3.152
+J34,public,Diesel Oil,21.87,10000 t fuel,0.65,3.145
+R34,public,LPG,1.2,10000 t fuel,1,2.924
+U34,public,Natural Gas,25.68,100 million m3,1,21.6501

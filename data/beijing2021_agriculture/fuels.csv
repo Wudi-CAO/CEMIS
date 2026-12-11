@@ -1,0 +1,6 @@
+fuel,activity,activity_unit,factor_10000_tco2_per_activity_unit,yearbook_cell
+Raw Coal,1.70,10000 t fuel,2.187,B27
+Gasoline,1.97,10000 t fuel,3.043,H27
+Diesel Oil,1.69,10000 t fuel,3.145,J27
+LPG,0.05,10000 t fuel,2.924,R27
+Natural Gas,0.01,100 million m3,21.6501,U27

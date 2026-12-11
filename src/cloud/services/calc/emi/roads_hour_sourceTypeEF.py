@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -15,7 +15,6 @@ import os
 if __name__ == "__main__":
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",  "..", "src"))
 
-import config
 
 # ================= Part 1: Preprocess emission factor table =================
 # Define standardized speed interval classifications
@@ -91,6 +90,7 @@ def process_speed_file(input_file, output_prefix):
     global speed_bins, co2_data, co2_df
 
     """Process a single speed file"""
+    import config
     # Define default speed mapping table for road types
     DEFAULT_SPEEDS = {
         "motorway": 80,
@@ -147,6 +147,8 @@ def process_speed_file(input_file, output_prefix):
 
 # ================= External interface =================
 def run_generate_type_ef():
+    import config
+
     # Process weekday data
     process_speed_file(f'{config.DATA_STORE_ROOT_DIR}/results/weekday_avgSpeed.csv', "weekday")
     

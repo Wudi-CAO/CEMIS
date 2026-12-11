@@ -1,105 +1,142 @@
 # CEMIS
 
-![License](https://img.shields.io/badge/license-Apache%202.0%20with%20Commons%20Clause-red)
+The **Community Emission Modeling Information System (CEMIS)** is a modular system for compiling transparent, traceable urban CO₂ inventories. It exposes inventory data and emission calculations through two services that can be accessed via REST APIs or a Python SDK.
 
-This project is made available under the Apache License 2.0 with Commons Clause.
-It is intended for personal learning, research, and non-commercial use only.
+- **Data as a Service (DaaS)** provides a catalogue where users can register datasets, inspect their metadata and preview records. In the Beijing power example, the catalogue identifies the fuel consumption and plant capacity files used in the calculation.
+- **Computing as a Service (CaaS)** accepts sector and gridding jobs through a common interface. A worker runs the requested model, and the job ID lets the user inspect its status, execution log and output paths.
 
-## Project Overview
+The prototype also includes a [PDF assistant](src/cloud/services/llm/README.md) for extracting text and tables from source documents, a local ledger demo for recording and looking up transactions, and [Hyperledger Fabric contract code](src/chaincode/).
 
-This repository provides a prototype implementation of the **Community Emission Modeling Information System (CEMIS)**, which is is a modular information system designed to support transparent and traceable urban $CO_2$ emission inventory compilation at the city or community scale. The system adopts a microservice-oriented architecture, in which core functions interact through standardized APIs.
+The **Beijing 2021 case study** applies CEMIS to eight emission sectors and combines their results on a 500 m grid. The service example below demonstrates the power sector. The command-line examples use the same calculation modules for all eight sectors.
 
-CEMIS integrates **Data as a Service (DaaS)** for managing heterogeneous input datasets (e.g., activity data, emission factors, and spatial–temporal proxies) and **Computing as a Service (CaaS)** for executing sectoral emission models in a scalable cloud environment. Emission inventories are compiled programmatically by linking input data, emission models, and outputs within a unified workflow.
+## Installation
 
-This programmatic design enables emission calculations to be modular, reproducible, and traceable. Both the emission logic and resulting data products are systematically managed, allowing inventory results to be traced back to their underlying data sources and computational steps.
+Run the commands from the repository root. The Beijing calculations were tested with Python 3.11.10 and can be run directly from the command line, independently of the optional services.
 
-## Key Features
+```bash
+conda env create -f environment.yml
+conda activate cemis
+```
 
-- **Data as a Service (DaaS)**  
-  Centralized management of heterogeneous emission-related datasets, including activity data, emission factors, and spatial–temporal proxy data.  
-  Supports data ingestion, metadata organization, versioning, and structured access for downstream modeling.
+Alternatively, install the dependencies in a Python environment with `python -m pip install -r requirements.txt`.
 
-- **Computing as a Service (CaaS)**  
-  Cloud-based execution of sectoral emission models through standardized interfaces, enabling scalable and reproducible emission calculations across sectors.
+## Try DaaS and CaaS with the Beijing power sector
 
-- **Programmatic Emission Inventory Compilation**  
-  Emission inventories are generated through modular code workflows that explicitly link input data, emission models, and outputs, ensuring transparency and traceability.
+To try the service on your workstation, open two PowerShell terminals at the repository root with the same Python environment active.
 
-- **Spatial–Temporal Disaggregation Support**  
-  Integration of fine-scale spatial units (e.g., road segments, buildings, point sources) and temporal proxies to support high-resolution emission mapping.
+```powershell
+# Terminal 1
+.\run_api.ps1 -Port 5000
+```
 
-- **LLM Integration Service**: PDF content parsing agent service supporting interaction with large models through MCP protocol.
+```powershell
+# Terminal 2
+.\run_worker.ps1 -WorkerId demo -Concurrency 1
+```
 
-- **Blockchain Support**: Asset transfer logic implementation based on Node.js for potential carbon credit tokenization.
+From a third PowerShell terminal, load the bundled catalogue into DaaS and look up the fuel and plant datasets.
 
-- **Logging & Remote Tools**: Generic logging, remote execution support.
+```powershell
+$data = 'http://127.0.0.1:5000/api/datacenter/datasets'
+Invoke-RestMethod -Method Post -Uri "$data/seed" | Out-Null
+(Invoke-RestMethod -Uri "$data/power_fuels_beijing2021").dataset | Select-Object name, path_or_table
+(Invoke-RestMethod -Uri "$data/power_plants_beijing2021").dataset | Select-Object name, path_or_table
+```
 
-## The Beijing demonstration case
-![fig1](doc/fig1.png)
-Fig. 1. Spatial distribution of sectoral CO2 emissions in Beijing for 2021. (a) Power and industrial processing, (b) heating, (c) industrial energy, (d) buildings, (e) transportation, and (f) agriculture. Panels (g) and (h) show enlarged views for buildings and transportation emissions, respectively.
-![fig2](doc/fig2.png)
-Fig. 2. Spatial distribution of gridded CO2 emissions in Beijing for 2021 from (a) CEMIS, (b) ODIAC, and (c) EDGAR, alongside (d) elevation from SRTM 90 m data.
-## Components Interaction
+Submit the power calculation to CaaS. Its default inputs are the two files identified above.
 
-- User requests → Web services launched by `api_server.py` → Call specific algorithms in `services/calc/emi` → Access data via `services/data` → Results returned or processed asynchronously
-- Worker processes (e.g., `calc_road_emi_worker.py`) triggered by timers/events to execute batch calculations
-- `chaincode` directory contains independent Node.js project deployable to Hyperledger Fabric network, loosely coupled with main system
+```powershell
+$base = 'http://127.0.0.1:5000/api/computing'
+$job = Invoke-RestMethod -Method Post -Uri "$base/calc/power" -ContentType 'application/json' -Body '{}'
+(Invoke-RestMethod -Uri "$base/task/$($job.task_id)").task | Select-Object status, result_paths
+```
 
-## Technology Stack
+Repeat the last command until the status is `completed`, then open the file listed in `result_paths`. See the [service demo guide](doc/service-demo.md) for the SDK, storage options and tests.
 
-- **Backend**: Python 3.7+, Node.js (for chaincode)
-- **Web Framework**: Flask
-- **Database**: MySQL (via mysql-connector-python)
-- **Message Queue**: RabbitMQ (via pika)
-- **Data Processing**: NumPy, Pandas, Xarray, GeoPandas
-- **Network Communication**: Requests library for REST API calls
+## Generate the sample grid
 
-## Dependencies
+The [grid input manifest](data/beijing2021_grid/sample_inputs.json) points to the eight sector files supplied in [output/](output/). To combine them, run
 
-All Python dependencies are listed in [requirements.txt](requirements.txt):
+```bash
+python -m src.cloud.services.calc.emi.grid_GHG --template data/beijing2021_grid/city_mask_500m.tif --inputs data/beijing2021_grid/sample_inputs.json --output-dir output/beijing2021_grid_sample
+```
 
-- requests>=2.25.0 - HTTP library for API calls
-- urllib3>=1.26.0 - HTTP library used by requests
-- numpy>=1.20.0 - Numerical computing
-- pandas>=1.3.0 - Data manipulation and analysis
-- mysql-connector-python>=8.0.0 - MySQL database connector
-- xarray>=0.18.0 - N-dimensional labeled arrays and datasets
-- flask>=2.0.0 - Web framework
-- geopandas>=0.9.0 - Geographic data processing
-- shapely>=1.7.0 - Geometric operations
-- pika>=1.2.0 - RabbitMQ client library
+Open `output/beijing2021_grid_sample/total_500m_2021.tif` in a GIS. Each cell contains annual emissions in tonnes of CO₂. The **sample grid sums to 45,180,071.106 t CO₂** within the Beijing boundary mask. The same directory contains the sector grids and `grid_audit.json`.
 
-## Development Setup
+The sample grid combines five complete sector results with spatial samples for buildings, agricultural fuel use and road transport. The **full Beijing 2021 inventory totals 80.25 Mt CO₂**.
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/Wudi-CAO/CEMIS.git
-   cd CEMIS
-   ```
+## Recalculate the eight sectors
 
-2. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
+Each command below writes its result to the path used by the grid input manifest. The first five commands use prepared inputs covering the full Beijing case for those sectors. The last three cover about 10% of the corresponding buildings, agricultural parcels or road segments **by feature count**. After recalculating the sectors, repeat the grid command with a fresh destination such as `--output-dir output/beijing2021_grid_recalculated`.
 
-## Running the System
+### Aviation
 
-- Start API service: `python src/cloud/run/api_server.py`
-- Start calculation workers:
-  - Agriculture: `python src/cloud/run/calc_agriculture_emi_worker.py`
-  - Aviation: `python src/cloud/run/calc_aviation_emi_worker.py`
-  - Buildings: `python src/cloud/run/calc_buildings_emi_worker.py`
-  - Heating: `python src/cloud/run/calc_heating_emi_worker.py`
-  - Industry: `python src/cloud/run/calc_industry_emi_worker.py`
-  - Road: `python src/cloud/run/calc_road_emi_worker.py`
+Use aircraft movements and fleet data to estimate landing and takeoff emissions at both airports.
 
-## Deployment
+```bash
+python -m src.cloud.services.calc.emi.aviation_GHG --fleet data/beijing2021_aviation/fleet.csv --movements data/beijing2021_aviation/movements.csv --output output/beijing2021_aviation.csv
+```
 
-- Recommended deployment uses Gunicorn + Flask/Nginx for `api_server.py`
-- Workers can be run via Celery or directly in the background
-- Chaincode must be deployed to a Hyperledger Fabric network
+### Thermal power
+
+Allocate annual fuel combustion emissions to power plants by capacity.
+
+```bash
+python -m src.cloud.services.calc.emi.power_GHG --fuels data/beijing2021_power/fuels.csv --plants data/beijing2021_power/plants.csv --output output/beijing2021_power.csv
+```
+
+### Heating
+
+Calculate annual fuel combustion emissions and allocate them to heating sources using the prepared spatial inputs.
+
+```bash
+python -m src.cloud.services.calc.emi.heating_GHG --fuels data/beijing2021_heating/fuels.csv --boilers data/beijing2021_heating/boilers.csv --parcels data/beijing2021_heating/heating_parcels.gpkg --output output/beijing2021_heating.csv
+```
+
+### Industrial energy use
+
+Calculate annual fuel emissions and allocate them to industrial parcels and enterprise locations.
+
+```bash
+python -m src.cloud.services.calc.emi.industrial_energy_GHG --fuels data/beijing2021_industrial_energy/fuels.csv --parcels data/beijing2021_industrial_energy/parcels.csv --enterprises data/beijing2021_industrial_energy/enterprises.csv --output output/beijing2021_industrial_energy.csv
+```
+
+### Industrial processes
+
+Estimate emissions by product and allocate them to production sites.
+
+```bash
+python -m src.cloud.services.calc.emi.industrial_process_GHG --activities data/beijing2021_industrial_process/activities.csv --sites data/beijing2021_industrial_process/sites.csv --output output/beijing2021_industrial_process.csv
+```
+
+### Buildings
+
+Allocate emissions to the sampled buildings using citywide normalization parameters.
+
+```bash
+python -m src.cloud.services.calc.emi.buildings_GHG_space --fuels data/beijing2021_buildings/fuels.csv --buildings data/beijing2021_buildings/buildings_sample.gpkg --normalization data/beijing2021_buildings/normalization.json --output output/beijing2021_buildings_sample.gpkg
+```
+
+### Agriculture, forestry, livestock and fisheries
+
+Allocate direct fossil fuel emissions to the sampled parcels using the citywide agricultural land area.
+
+```bash
+python -m src.cloud.services.calc.emi.agriculture_GHG_space --fuels data/beijing2021_agriculture/fuels.csv --land data/beijing2021_agriculture/sample_farmland.gpkg --normalization data/beijing2021_agriculture/normalization.json --output output/beijing2021_agriculture_sample.gpkg
+```
+
+### Road transport
+
+Use the case study’s typical-day speeds, vehicle shares and localized MOVES emission factors for the sampled road segments.
+
+```bash
+python -m src.cloud.services.calc.emi.roads_GHG --input-dir data/beijing2021_roads --output output/beijing2021_roads_sample.gpkg
+```
+
+## Data and code availability
+
+The [data directory](data/) contains the prepared inputs for the commands above. A versioned Zenodo release is planned for the code snapshot, full Beijing results and temporal allocation factors.
 
 ## License
 
-This project is licensed under the Apache License 2.0 with Commons Clause - see the [LICENSE](LICENSE) file for details.
-Non-commercial use only.
+See [LICENSE](LICENSE) for the software terms, including the commercial-use restriction.

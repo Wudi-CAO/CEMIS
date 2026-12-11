@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -26,7 +26,6 @@ import sys
 
 # Add project path to system path
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-import config
 
 def calculate_flow_by_road_type(speed, road_type):
     """
@@ -73,6 +72,33 @@ def calculate_flow_by_road_type(speed, road_type):
         # Handle mathematical calculation errors
         return 0
 
+LANE_CONFIG = {"motorway": 3, "trunk": 3, "primary": 3, "secondary": 2, "tertiary": 1.5}
+DEFAULT_SPEEDS = {"motorway": 80, "trunk": 60, "primary": 45, "secondary": 45, "tertiary": 30}
+FLOW_SPEED_LIMITS = {
+    "motorway": (90, 88),
+    "trunk": (75, 74),
+    "primary": (50, 49),
+    "secondary": (50, 49),
+    "tertiary": (43.6, 40),
+}
+
+
+def calculate_hourly_road_flow(speeds, classes):
+    """Convert typical-day speeds to veh/h using the archived Beijing model."""
+    result = np.empty_like(speeds, dtype=float)
+    for road_class, (threshold, replacement_speed) in FLOW_SPEED_LIMITS.items():
+        rows = classes == road_class
+        class_speeds = speeds[rows]
+        effective_speeds = np.where(class_speeds >= threshold, replacement_speed, class_speeds)
+        unique, indices = np.unique(effective_speeds, return_inverse=True)
+        rates = [
+            round(calculate_flow_by_road_type(speed, road_class) * LANE_CONFIG[road_class], 2)
+            for speed in unique
+        ]
+        result[rows] = np.asarray(rates)[indices].reshape(class_speeds.shape)
+    return result
+
+
 def run_calculate_road_avg_flow(input_speed_file=None, output_flow_file=None):
     """
     Calculate road average flow
@@ -81,7 +107,9 @@ def run_calculate_road_avg_flow(input_speed_file=None, output_flow_file=None):
     input_speed_file: Input average speed file path
     output_flow_file: Output average flow file path
     """
-    # If file paths are not provided, use default paths from configuration
+    if input_speed_file is None or output_flow_file is None:
+        import config
+
     if input_speed_file is None:
         input_speed_file = os.path.join(config.DATA_STORE_ROOT_DIR, "MOVES", "avg_speed_results.csv")
     

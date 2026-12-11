@@ -1,0 +1,5 @@
+site_id,product,longitude,latitude,allocation_weight
+IP_001,cement,116.0313435,39.59655963,2000
+IP_002,cement,116.1680505,40.18349841,3200
+IP_003,ethylene,115.9746294,39.74171826,1
+IP_004,oil_refining,115.9218598,39.73358199,1

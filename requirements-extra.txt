@@ -1,0 +1,22 @@
+# Optional dependencies, none of them needed for the sector calculations, the
+# web API, the workers or the SDK. Install what a given deployment actually uses:
+#
+#   pip install -r requirements-extra.txt
+#
+# Job wakeup notifications (CEMIS_JOB_NOTIFY_BACKEND=mqtt). Queue correctness never
+# depends on this: jobs are claimed from the database with a lease, and an idle
+# worker falls back to polling when no broker is configured.
+paho-mqtt>=1.6.0
+
+# Legacy AMQP helper in src/cloud/utils/remote.py, superseded by the database queue.
+pika>=1.2.0
+
+# PDF question answering service in src/cloud/services/llm/ (see its README).
+PyMuPDF>=1.23.0
+mcp>=1.0.0
+uvicorn>=0.27.0
+starlette>=0.36.0
+gradio>=4.0.0
+langchain>=0.1.0
+langchain-core>=0.1.0
+langchain-ollama>=0.1.0

@@ -1,210 +1,240 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
 
+import argparse
+import json
+from decimal import InvalidOperation
+from pathlib import Path
+
 import geopandas as gpd
-import time
-import pandas as pd
 import numpy as np
+import pandas as pd
+
+from .power_GHG import calculate_fuel_co2_t, nonnegative, read_csv
 
 
-# 2021 Default emissions (10,000 tCO2)
-DEFAULT_EMISSION_RESIDENTIAL = 449.311 # Residential-related total emissions
-DEFAULT_EMISSION_COMMERCIAL = 133.902 # Commercial-related total emissions
-DEFAULT_EMISSION_PUBLIC = 611.579 # Public-related total emissions
+# Buildings with mixed uses participate in both corresponding allocations.
+CLASSIFICATION = {
+    "住宅": "Residential",
+    "商业": "Commercial",
+    "公共": "Public",
+    "商住混合": "Mixed Commercial-Residential",
+    "住公混合": "Mixed Public-Residential",
+    "商公混合": "Mixed Commercial-Public",
+    "其他": "Other",
+    "未分类": "Unclassified",
+}
+ALLOCATIONS = {
+    "residential": (("Residential", "Mixed Commercial-Residential", "Mixed Public-Residential"), "all_area"),
+    "commercial": (("Commercial", "Mixed Commercial-Residential", "Mixed Commercial-Public"), "floor_area"),
+    "public": (("Public", "Mixed Public-Residential", "Mixed Commercial-Public"), "floor_area"),
+}
+PROXIES = ["floor_area", "all_area", "DN", "Pop"]
 
-def normalize_column(series):
-    """Normalize column data (min-max normalization)"""
-    if series.max() == series.min():
-        # Prevent division by zero error
-        return pd.Series(np.ones(len(series)) / len(series), index=series.index)
-    return (series - series.min()) / (series.max() - series.min())
 
-def apply_large_building_adjustment(row, area_col, base_col='floor_area'):
-    """
-    Apply special rules for large buildings
-    row: Single building data row
-    area_col: Area column to use
-    base_col: Base area column (used to determine large buildings)
-    """
-    if row[base_col] > 10000:  # Determine if base area is greater than 10000 m²
-        return 1000  # Use 1000 m² as allocation area
-    return row[area_col]
+def calculate_building_totals_t(fuel_file):
+    """Calculate the three annual direct-emissions totals in tonnes of CO2."""
+    fields = ("yearbook_cell", "category", "fuel", "activity", "retained_share", "factor_10000_tco2_per_activity_unit")
+    fuels = read_csv(Path(fuel_file), fields)
+    groups = {category: [] for category in ALLOCATIONS}
+    fuel_keys = set()
+    for row in fuels:
+        category = row["category"]
+        key = (category, row["fuel"])
+        if category not in groups or key in fuel_keys:
+            raise ValueError(f"Unexpected or duplicate category and fuel: {key}")
+        fuel_keys.add(key)
+        share = nonnegative(row["retained_share"])
+        if share > 1:
+            raise ValueError(f"Retained share exceeds 1 for {key}")
+        groups[category].append({**row, "activity": nonnegative(row["activity"]) * share})
+    if not all(groups.values()):
+        raise ValueError("Fuel inputs must cover residential, commercial, and public buildings")
+    return {category: calculate_fuel_co2_t(rows) for category, rows in groups.items()}
+
+
+def building_proxy_inputs(buildings):
+    required = set(PROXIES + ["bld_type"])
+    if not required.issubset(buildings.columns):
+        raise ValueError(f"Missing building fields: {', '.join(sorted(required - set(buildings.columns)))}")
+    if buildings.empty:
+        raise ValueError("Building input is empty")
+
+    types = buildings["bld_type"].replace(CLASSIFICATION)
+    if not types.dropna().isin(CLASSIFICATION.values()).all():
+        raise ValueError("Building input contains an unrecognized building type")
+    proxies = buildings[PROXIES].apply(pd.to_numeric).fillna(0)
+    if not np.isfinite(proxies.to_numpy()).all():
+        raise ValueError("Building proxies must be finite")
+    return types, proxies
+
+
+def category_proxies(proxies, selected, area_field):
+    features = proxies.loc[selected]
+    adjusted_area = features[area_field].mask(features["floor_area"] > 10_000, 1_000)
+    return features[["DN", "Pop"]].assign(area=adjusted_area)
+
+
+def proxy_ranges(features):
+    return {name: [float(values.min()), float(values.max())] for name, values in features.items()}
+
+
+def normalize_column(series, bounds, count):
+    lower, upper = bounds
+    if not np.isfinite(bounds).all() or lower > upper:
+        raise ValueError(f"Invalid citywide normalization range for {series.name}")
+    if not series.between(lower, upper).all():
+        raise ValueError(f"{series.name} is outside its citywide normalization range")
+    if lower == upper:
+        return pd.Series(1 / count, index=series.index)
+    return (series - lower) / (upper - lower)
+
+
+def building_weights(features, ranges, count):
+    area = normalize_column(features["area"], ranges["area"], count)
+    light = normalize_column(features["DN"], ranges["DN"], count)
+    population = normalize_column(features["Pop"], ranges["Pop"], count)
+    return area + light + population
+
+
+def calculate_building_normalization(buildings):
+    """Calculate v3 normalization parameters from the full Beijing inputs."""
+    types, proxies = building_proxy_inputs(buildings)
+    parameters = {}
+    for category, (eligible_types, area_field) in ALLOCATIONS.items():
+        features = category_proxies(proxies, types.isin(eligible_types), area_field)
+        count = len(features)
+        if count == 0:
+            raise ValueError(f"No buildings eligible for the {category} total")
+        ranges = proxy_ranges(features)
+        parameters[category] = {
+            "eligible_count": count,
+            "proxy_min_max": ranges,
+            "weight_sum": float(building_weights(features, ranges, count).sum()),
+        }
+    return parameters
+
+
+def allocate_buildings_t(buildings, totals_t, normalization=None):
+    """Use v3 weights, based on a full input or matching citywide parameters."""
+    types, proxies = building_proxy_inputs(buildings)
+    if normalization is not None and (not isinstance(normalization, dict) or normalization.keys() != ALLOCATIONS.keys()):
+        raise ValueError("Normalization parameters must cover all three building categories")
+    result = buildings.copy()
+    result["tCO2"] = 0.0
+    for category, (eligible_types, area_field) in ALLOCATIONS.items():
+        total_t = float(nonnegative(str(totals_t[category])))
+        eligible = types.isin(eligible_types)
+        if total_t == 0:
+            continue
+        if not eligible.any():
+            if normalization is not None:
+                continue
+            raise ValueError(f"No buildings eligible for the {category} total")
+        features = category_proxies(proxies, eligible, area_field)
+        if normalization is None:
+            weight = building_weights(features, proxy_ranges(features), len(features))
+            weight_sum = weight.sum()
+        else:
+            parameters = normalization[category]
+            count = parameters["eligible_count"]
+            if type(count) is not int or count < len(features):
+                raise ValueError(f"Invalid citywide building count for {category}")
+            weight = building_weights(features, parameters["proxy_min_max"], count)
+            weight_sum = parameters["weight_sum"]
+            if not np.isfinite(weight_sum) or weight_sum <= 0 or weight.sum() > weight_sum + 1e-10:
+                raise ValueError(f"Invalid citywide weight sum for {category}")
+        result.loc[eligible, "tCO2"] += (weight / weight_sum) * total_t
+
+    result["tCO2"] = result["tCO2"].round(5)
+    return result
+
+
+def write_building_emissions(input_file, output_file, totals_t, normalization=None):
+    input_file, output_file = Path(input_file), Path(output_file)
+    if input_file.resolve() == output_file.resolve():
+        raise ValueError("Building input and output paths must differ")
+    is_csv = input_file.suffix.lower() == ".csv"
+    if is_csv != (output_file.suffix.lower() == ".csv"):
+        raise ValueError("Use two CSV paths or two vector paths")
+    if is_csv:
+        buildings = pd.read_csv(input_file, dtype={"building_id": "string"}, float_precision="round_trip")
+    else:
+        buildings = gpd.read_file(input_file)
+    if is_csv or normalization is not None:
+        if "building_id" not in buildings:
+            raise ValueError("The proxy input must contain building_id")
+        ids = buildings["building_id"].astype("string").str.strip().fillna("")
+        if ids.eq("").any() or ids.duplicated().any():
+            raise ValueError("Building identifiers must be nonempty and unique")
+    result = allocate_buildings_t(buildings, totals_t, normalization)
+    if is_csv:
+        result[["building_id", "tCO2"]].to_csv(output_file, index=False)
+    else:
+        if normalization is not None:
+            result = result[["building_id", "tCO2", result.geometry.name]]
+        result.to_file(output_file, index=False)
+    return len(result)
+
+
+def run_buildings_case(fuel_file, input_file, output_file, normalization_file=None):
+    references = [Path(fuel_file).resolve()]
+    if normalization_file is not None:
+        references.append(Path(normalization_file).resolve())
+    if Path(output_file).resolve() in references:
+        raise ValueError("Emission output path must differ from all input paths")
+    totals_t = calculate_building_totals_t(fuel_file)
+    normalization = None
+    if normalization_file is not None:
+        with Path(normalization_file).open(encoding="utf-8-sig") as source:
+            normalization = json.load(source)
+        if normalization is None:
+            raise ValueError("Missing citywide normalization parameters")
+    count = write_building_emissions(input_file, output_file, totals_t, normalization)
+    return totals_t, count
+
 
 def run_buildings_ghg_calc(
-    input_path,
-    output_path,
-    emission_residential=None,
-    emission_commercial=None,
-    emission_public=None,
+    input_path, output_path, emission_residential=None, emission_commercial=None, emission_public=None
 ):
-    """
-    Allocate carbon emissions to buildings
-    
-    Args:
-        input_path (str): Input file path
-        output_path (str): Output file path
-        emission_residential (float, optional): Residential total emissions (10,000 tCO2)
-        emission_commercial (float, optional): Commercial total emissions (10,000 tCO2)
-        emission_public (float, optional): Public total emissions (10,000 tCO2)
-    """
-    print("="*50)
-    print("Building Carbon Emission Allocation System (Area + Nighttime Lights + Population Factors)")
-    print("="*50)
-    
-    # 1. Load building data
-    print("Loading building data...")
+    """Allocate explicit service totals supplied in units of 10,000 tonnes of CO2."""
+    legacy = (emission_residential, emission_commercial, emission_public)
+    if any(value is None for value in legacy):
+        raise ValueError("Supply all three annual totals or use the fuel table entry point")
+    totals_t = {category: nonnegative(str(value)) * 10_000 for category, value in zip(ALLOCATIONS, legacy)}
+    write_building_emissions(input_path, output_path, totals_t)
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Calculate Beijing 2021 building emissions")
+    parser.add_argument("--fuels", type=Path, required=True, help="Fuel activity, retained share, and factor CSV")
+    parser.add_argument("--buildings", type=Path, help="Prepared building attributes or footprints")
+    parser.add_argument("--normalization", type=Path, help="Citywide proxy parameters for a subset")
+    parser.add_argument("--output", type=Path, help="Destination vector or CSV for the v3 allocation")
+    args = parser.parse_args()
+    if (args.buildings is None) != (args.output is None):
+        parser.error("--buildings and --output must be supplied together")
+    if args.normalization is not None and args.buildings is None:
+        parser.error("--normalization requires --buildings and --output")
     try:
-        buildings = gpd.read_file(input_path)
-        print(f"Successfully loaded! Building count: {len(buildings)}")
-        
-        # Ensure necessary columns exist
-        required_cols = ['floor_area', 'all_area', 'bld_type', 'DN', 'Pop']
-        missing_cols = [col for col in required_cols if col not in buildings.columns]
-        if missing_cols:
-            print(f"Error: Missing required columns: {', '.join(missing_cols)}")
-            return False
-    except Exception as e:
-        print(f"Loading failed: {e}")
-        return False
-    
-    # Handle missing values
-    buildings['DN'] = buildings['DN'].fillna(0)
-    buildings['Pop'] = buildings['Pop'].fillna(0)
-    buildings['floor_area'] = buildings['floor_area'].fillna(0)
-    buildings['all_area'] = buildings['all_area'].fillna(0)
-    
-    # 2. Initialize total emissions (unit: 10,000 tCO2)
-    emission_residential = (
-        DEFAULT_EMISSION_RESIDENTIAL if emission_residential is None else emission_residential
-    )
-    emission_commercial = (
-        DEFAULT_EMISSION_COMMERCIAL if emission_commercial is None else emission_commercial
-    )
-    emission_public = (
-        DEFAULT_EMISSION_PUBLIC if emission_public is None else emission_public
-    )
-    
-    # Conversion factor: 10,000 tCO2 -> tCO2
-    conversion_factor = 1e4
-    
-    # 3. Identify different categories of buildings
-    print("\nIdentifying building types...")
-    
-    # Residential-related buildings
-    res_related = buildings['bld_type'].isin(['Residential', 'Mixed Commercial-Residential', 'Mixed Public-Residential'])
-    res_count = res_related.sum()
-    print(f"Residential-related building count: {res_count}")
-    
-    # Commercial-related buildings
-    com_related = buildings['bld_type'].isin(['Commercial', 'Mixed Commercial-Residential', 'Mixed Commercial-Public'])
-    com_count = com_related.sum()
-    print(f"Commercial-related building count: {com_count}")
-    
-    # Public-related buildings
-    pub_related = buildings['bld_type'].isin(['Public', 'Mixed Public-Residential', 'Mixed Commercial-Public'])
-    pub_count = pub_related.sum()
-    print(f"Public-related building count: {pub_count}")
-    
-    # Other buildings
-    other_related = buildings['bld_type'].isin(['Other', 'Unclassified']) 
-    other_count = other_related.sum()
-    print(f"Other building types count: {other_count}")
-    
-    # 4. Multi-factor emission allocation
-    print("\nPerforming multi-factor emission allocation...")
-    
-    # Initialize emission column
-    buildings['tCO2'] = 0.0
-    
-    # Helper function: Allocate emissions for a specific category
-    def assign_emission_by_category(related_mask, area_col, emission_total):
-        """
-        Dual-factor emission allocation
-        related_mask: Boolean mask indicating related buildings
-        area_col: Area column used for allocation
-        emission_total: Emission total for this category (10,000 tons CO2)
-        """
-        if not any(related_mask):
-            return
-        
-        # Filter related buildings
-        cat_buildings = buildings[related_mask].copy()
-        
-        # Apply special rules for large buildings
-        cat_buildings['adjusted_area'] = cat_buildings.apply(
-            lambda row: apply_large_building_adjustment(row, area_col), 
-            axis=1
-        )
-        
-        # Normalize processing
-        cat_buildings['area_norm'] = normalize_column(cat_buildings['adjusted_area'])
-        cat_buildings['DN_norm'] = normalize_column(cat_buildings['DN'])
-        cat_buildings['Pop_norm'] = normalize_column(cat_buildings['Pop'])
-        
-        # Calculate dual-factor weights (area + nighttime lights)
-        cat_buildings['weight'] = cat_buildings['area_norm'] + cat_buildings['DN_norm'] + cat_buildings['Pop_norm']
-        
-        # Handle zero weights (prevent division by zero)
-        total_weight = cat_buildings['weight'].sum()
-        if total_weight <= 0:
-            # If weight is zero, use area allocation as fallback
-            print("Using area allocation")
-            cat_buildings['weight'] = cat_buildings['adjusted_area'] / cat_buildings['adjusted_area'].sum()
+        if args.buildings is None:
+            totals_t = calculate_building_totals_t(args.fuels)
         else:
-            print("Using area, nighttime lights, and population allocation")
-            cat_buildings['weight'] = cat_buildings['weight'] / total_weight
-        
-        # Calculate and allocate emissions
-        emission_tco2 = emission_total * conversion_factor
-        cat_buildings['cat_emission'] = emission_tco2 * cat_buildings['weight']
-        
-        # Fill results back to original data
-        buildings.loc[related_mask, 'tCO2'] += cat_buildings['cat_emission']
-    
-    # Allocate residential-related emissions
-    assign_emission_by_category(res_related, 'all_area', emission_residential)
-    
-    # Allocate commercial-related emissions
-    assign_emission_by_category(com_related, 'floor_area', emission_commercial)
-    
-    # Allocate public-related emissions
-    assign_emission_by_category(pub_related, 'floor_area', emission_public)
-    
-    # Set other building emissions to 0
-    buildings.loc[other_related, 'tCO2'] = 0
-    
-    # Round and format
-    buildings['tCO2'] = buildings['tCO2'].round(5)
-    
-    # 5. Calculate and verify emission allocation
-    print("\nVerifying emission allocation results...")
-  
-    # Calculate total allocated amount
-    total_assigned = buildings['tCO2'].sum() / conversion_factor
-    total_orig = emission_residential + emission_commercial + emission_public
-    
-    print(f"Total allocated: {total_assigned:.3f} 10,000 tons CO2 (Original total: {total_orig} 10,000 tons CO2)")
-    
-    # 6. Save results
-    print(f"\nSaving results to: {output_path}")
-    try:
-        buildings.to_file(output_path)
-        print("Save successful!")
-        return True
-    except Exception as e:
-        print(f"Save failed: {e}")
-        # Try saving in another format
-        try:
-            alt_path = output_path.replace(".shp", ".geojson")
-            print(f"Trying to save as GeoJSON format: {alt_path}")
-            buildings.to_file(alt_path, driver="GeoJSON")
-            print("Save successful!")
-            return True
-        except Exception as e:
-            print(f"GeoJSON save failed: {e}")
-            return False
+            totals_t, count = run_buildings_case(args.fuels, args.buildings, args.output, args.normalization)
+            print(f"Allocated emissions across {count:,} building records")
+    except (OSError, ValueError, InvalidOperation, KeyError, TypeError) as exc:
+        parser.error(str(exc))
+    for category, total_t in totals_t.items():
+        print(f"{category.capitalize()}: {total_t:,.3f} t CO2")
+    print(f"Total: {sum(totals_t.values()):,.3f} t CO2")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -214,77 +214,32 @@ def create_virtual_enterprises(companies, land_gdf):
 # ------------------------------
 # Allocate carbon emissions
 # ------------------------------
+def capital_shares(group):
+    """Return the study's within-parcel allocation fractions."""
+    paid = group["Paid-in Capital_parsed"]
+    if paid.notna().all():
+        factors = paid.to_numpy(dtype=float)
+    else:
+        registered = group["Registered Capital_parsed"]
+        factors = registered.fillna(registered.min()).to_numpy(dtype=float)
+    total = factors.sum()
+    if not np.isfinite(total) or total == 0:
+        return np.full(len(group), 1 / len(group))
+    return factors / total
+
+
 def allocate_emissions(companies, land_gdf):
-    """
-    Strictly follow emission allocation rules:
-    1. One enterprise: Allocate all emissions
-    2. Multiple enterprises:
-        a) All enterprises have paid-in capital: Allocate by paid-in capital
-        b) Some enterprises lack paid-in capital: Allocate by registered capital
-        c) Some enterprises double-missing: Fill with minimum capital value then allocate
-        d) All double-missing: Equal allocation
-    """
-    # Prepare data
+    """Allocate precomputed parcel emissions for existing service callers."""
     companies = companies.copy()
-    companies['tCO2'] = np.nan
-    
-    # Parse capital
-    companies['Registered Capital_parsed'] = companies['Registered Capital'].apply(parse_capital)
-    companies['Paid-in Capital_parsed'] = companies['Paid-in Capital'].apply(parse_capital)
-    
-    land_gdf = land_gdf.copy()
-    land_index = land_gdf.set_index('land_id')
-    
-    # Process by plot grouping
-    for land_id, group in companies.groupby('land_id'):
-        # Get total emissions for this plot
-        total_emission = land_index.loc[land_id, 'tCO2']
-        
-        # Number of enterprises in this plot
-        n = len(group)
-        
-        # Case 1: Only one enterprise
-        if n == 1:
-            companies.loc[group.index, 'tCO2'] = total_emission
-            continue
-        
-        # Case 2: Multiple enterprises
-        # Check paid-in capital situation
-        all_have_paid = group['Paid-in Capital_parsed'].notna().all()
-        
-        if all_have_paid:
-            # Rule 2a: All enterprises have paid-in capital -> Allocate by paid-in capital
-            factors = group['Paid-in Capital_parsed'].values
-        else:
-            # Rule 2b: Some enterprises lack paid-in capital -> Allocate by registered capital
-            factors = group['Registered Capital_parsed'].values
-            
-            # Rule 2c: Check if any enterprises are double-missing (both paid-in and registered capital missing)
-            if np.isnan(factors).any():
-                # Get minimum non-null capital value
-                min_cap = group.loc[group['Registered Capital_parsed'].notna(), 'Registered Capital_parsed'].min()
-                
-                # If all enterprises are double-missing (min_cap is NaN)
-                if np.isnan(min_cap):
-                    # Rule 2d: All double-missing -> Equal allocation
-                    companies.loc[group.index, 'tCO2'] = total_emission / n
-                    continue
-                else:
-                    # Rule 2c: Fill double-missing enterprises with minimum capital value
-                    factors = np.where(np.isnan(factors), min_cap, factors)
-        
-        # Calculate weights
-        total_weight = np.sum(factors)
-        
-        if total_weight == 0:
-            # Total weight is 0: Equal allocation
-            companies.loc[group.index, 'tCO2'] = total_emission / n
-        else:
-            # Allocate by weight
-            allocations = total_emission * (factors / total_weight)
-            companies.loc[group.index, 'tCO2'] = allocations
-    
+    companies["tCO2"] = np.nan
+    for name in ("Registered Capital", "Paid-in Capital"):
+        companies[f"{name}_parsed"] = companies[name].map(parse_capital)
+
+    parcel_emissions = land_gdf.set_index("land_id")["tCO2"]
+    for land_id, group in companies.groupby("land_id"):
+        companies.loc[group.index, "tCO2"] = parcel_emissions.loc[land_id] * capital_shares(group)
     return companies
+
 
 def run_industry_ghg_calc(companies_file, landuse_file, output_file):
     """

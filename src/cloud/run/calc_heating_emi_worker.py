@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Project: CEMIS (Carbon and Environmental Modeling and Information System)
+Project: CEMIS (Community Emission Modeling Information System)
 Author: CEMIS Dev Group
 License: Apache License 2.0 with Commons Clause - Non-commercial use only
 """
@@ -13,14 +13,14 @@ import os
 import traceback
 
 sys.path.insert(
-    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "./", "..", "..")
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 )
 
 from utils.remote import get_api_client, get_mq_client
 from utils.logger import RemoteLogger, LoggerLevel
 
 # Import heating department calculation module
-from services.calc.emi.heating_GHG_space import run_heating_ghg_calc
+from services.calc.emi.heating_GHG import run_heating_ghg_calc
 
 TOPIC_RUN_EMI_HEATING = "emi_heating_calc_job"
 
@@ -91,6 +91,7 @@ def run_emi_heating_handler(topic: str, content: str):
         # Get input and output paths
         input_file = content.get("input_file", "")
         output_file = content.get("output_file", "")
+        fuel_file = content.get("fuel_file") or None
         emission_heating = _resolve_optional_float(content.get("emission_heating"), "emission_heating")
         if emission_heating is None:
             emission_heating = _resolve_optional_float(
@@ -103,6 +104,7 @@ def run_emi_heating_handler(topic: str, content: str):
             input_file,
             output_file,
             emission_heating=emission_heating,
+            fuel_file=fuel_file,
         )
         rmtlog.print(job_id, f"Heating department emission calculation processing completed")
 

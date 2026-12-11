@@ -1,6 +1,6 @@
 # PDF Parsing Agent
 
-This is a PDF document parsing tool based on the MCP (Model Control Protocol) architecture, using the Qwen3 large language model as the core reasoning engine. It can parse text and table data from PDF files.
+This is a PDF document parsing tool based on the MCP (Model Context Protocol) architecture, using the Qwen3 large language model as the core reasoning engine. It can parse text and table data from PDF files.
 
 ## Features
 
@@ -90,7 +90,7 @@ response = query_agent_with_pdf(
 print(response)
 ```
 
-For more usage examples, please refer to [example_usage.py](file:///d:/Workspace/mcp/NAQ_LLM_Tool/pdf_extractor/example_usage.py).
+For more usage examples, please refer to [example_usage.py](example_usage.py).
 
 ## MCP Service Details
 

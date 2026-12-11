@@ -1,0 +1,11 @@
+{
+  "power": "../../output/beijing2021_power.csv",
+  "heating": "../../output/beijing2021_heating.csv",
+  "industrial_energy": "../../output/beijing2021_industrial_energy.csv",
+  "industrial_process": "../../output/beijing2021_industrial_process.csv",
+  "buildings": "../../output/beijing2021_buildings_sample.gpkg",
+  "agriculture": "../../output/beijing2021_agriculture_sample.gpkg",
+  "roads": "../../output/beijing2021_roads_sample.gpkg",
+  "aviation": "../../output/beijing2021_aviation.csv",
+  "runways": "runways.csv"
+}

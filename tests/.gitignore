@@ -1,0 +1,7 @@
+# Scratch files of a test run: SQLite stores, worker logs and job output
+*.db
+*.db-wal
+*.db-shm
+worker_logs/
+worker_out/
+__pycache__/
